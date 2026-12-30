@@ -1,0 +1,121 @@
+// Tests of the library and of jobs.groovy, with Jenkins' steps replaced by stubs that only
+// record what they were asked to do. Run: groovy test/run.groovy (make check runs it).
+def root = new File(getClass().protectionDomain.codeSource.location.path).parentFile.parentFile
+def failures = 0
+def check = { String what, boolean ok ->
+  println((ok ? 'ok    ' : 'FAIL  ') + what)
+  if (!ok) failures++
+}
+
+// Jenkins provides @NonCPS; a stand-in lets the files compile here.
+def loader = new GroovyClassLoader(getClass().classLoader)
+loader.parseClass('@interface NonCPS {}')
+
+// A vars/ file as Jenkins loads it, with the given steps and variables.
+def load = { String name, Map binding ->
+  def shell = new GroovyShell(loader, new Binding(binding))
+  shell.parse(new File(root, "vars/${name}.groovy"))
+}
+
+// nextVersion
+def version = load('nextVersion', [:])
+check 'no tags gives v0.1.0', version.next('', 'patch') == 'v0.1.0'
+check 'patch', version.next('v0.1.0\nv0.2.3\nv0.10.1\n', 'patch') == 'v0.10.2'
+check 'minor', version.next('v1.2.3', 'minor') == 'v1.3.0'
+check 'major', version.next('v1.2.3\nv1.9.9', 'major') == 'v2.0.0'
+check 'other tags are ignored', version.next('v1.2.3\nv9.0.0-rc1\nlatest', 'patch') == 'v1.2.4'
+check 'sorts numbers, not text', version.next('v0.9.0\nv0.10.0', 'patch') == 'v0.10.1'
+
+// runChecks
+def log = []
+def steps = [
+  env: [:],
+  withEnv: { List vars, Closure body -> log << "env ${vars.join(' ')}"; body() },
+  stage: { String name, Closure body -> log << "stage ${name}"; body() },
+  sh: { String command -> log << "sh ${command}" },
+  parallel: { Map branches -> log << "parallel ${branches.keySet().join(',')}"; branches.values()*.call() },
+  junit: { Map args -> log << "junit ${args.testResults}" },
+  archiveArtifacts: { Map args -> log << "archive ${args.artifacts}" },
+]
+def config = [
+  checks: [
+    [name: 'Prepare', run: 'prepare'],
+    [parallel: ['A': 'run a', 'B': 'run b']],
+    [name: 'Image', run: 'image "$VERSION"', images: true],
+  ],
+  archive: ['report/**'],
+]
+load('runChecks', steps).call(config, 'v1.0.0', false)
+check 'checks run in order, parallel groups together, images skipped', log == [
+  'env VERSION=v1.0.0', 'stage Prepare', 'sh prepare',
+  'parallel A,B', 'stage A', 'sh run a', 'stage B', 'sh run b',
+  'junit reports/*.xml', 'archive report/**',
+]
+log.clear()
+load('runChecks', steps).call(config, 'v1.0.0', true)
+check 'image steps run when images are built', log*.toString().contains('sh image "$VERSION"')
+
+log.clear()
+def failing = steps + [sh: { String command -> if (command == 'run b') throw new RuntimeException('b failed'); log << "sh ${command}" }]
+try {
+  load('runChecks', failing).call(config, 'v1.0.0', false)
+  check 'a failing check fails the build', false
+} catch (RuntimeException e) {
+  check 'a failing check fails the build', e.message == 'b failed'
+  check 'reports are kept when a check fails', log*.toString().contains('junit reports/*.xml') && log*.toString().contains('archive report/**')
+}
+
+// standardPipeline picks the pipeline by job
+def picked = []
+def pick = { String job ->
+  load('standardPipeline', [
+    env: [JOB_NAME: job],
+    productionPipeline: { Map c -> picked << 'production' },
+    ciPipeline: { Map c -> picked << 'ci' },
+  ]).call([site: 'x'])
+}
+pick('tracklane/production')
+pick('tracklane/ci/main')
+pick('tracklane/ci/production') // a branch named production is still CI
+check 'production job runs production, branches run CI', picked == ['production', 'ci', 'ci']
+
+// jobs.groovy makes two jobs per project, from projects.txt
+def made = []
+def dsl = new GroovyShell(loader, new Binding([
+  folder: { String name, Closure c -> made << "folder ${name}" },
+  multibranchPipelineJob: { String name, Closure c -> made << "ci ${name}" },
+  pipelineJob: { String name, Closure c -> made << "production ${name}" },
+]))
+def projectsFile = File.createTempFile('projects', '.txt')
+projectsFile.text = '''# comment
+tracklane   Chaitanya-NK/tracklane   Tracklane
+
+other   Someone/other-repo   Other Thing With Spaces
+'''
+def jobs = dsl.parse(new File(root, 'jenkins/jobs.groovy').text.replace(
+  "System.getenv('PROJECTS_FILE')", "'${projectsFile.path}'"))
+jobs.run()
+check 'jobs for every project', made == [
+  'folder tracklane', 'ci tracklane/ci', 'production tracklane/production',
+  'folder other', 'ci other/ci', 'production other/production',
+]
+made.clear()
+projectsFile.text = new File(root, 'jenkins/projects.txt').text
+jobs.run()
+check 'projects.txt parses', made.count { it.startsWith('folder ') } >= 1
+
+// Every vars/ file and jobs.groovy compile
+new File(root, 'vars').listFiles().findAll { it.name.endsWith('.groovy') }.sort().each { f ->
+  try {
+    new GroovyShell(loader).parse(f)
+    check "compiles: vars/${f.name}", true
+  } catch (e) {
+    check "compiles: vars/${f.name} (${e.message})", false
+  }
+}
+
+if (failures) {
+  println "${failures} failed"
+  System.exit(1)
+}
+println 'all passed'

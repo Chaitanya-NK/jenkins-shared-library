@@ -1,0 +1,22 @@
+name: Check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Scripts, library and Jenkins settings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Groovy (2.4, as in Jenkins)
+        run: sudo apt-get update -q && sudo apt-get install -qy groovy python3-yaml
+      - run: scripts/check.sh
+      - name: Build the images
+        run: |
+          docker build -f jenkins/controller.Dockerfile jenkins
+          docker build -f jenkins/agent.Dockerfile jenkins

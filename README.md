@@ -1,0 +1,157 @@
+# Jenkins shared library
+
+One Jenkins on your own machine for all projects, and the pipeline code they share.
+
+- **`vars/`**: the [shared library](https://www.jenkins.io/doc/book/pipeline/shared-libraries/)
+  `pipelines`. A project's whole pipeline is one call in its `Jenkinsfile`.
+- **`jenkins/`**: the Jenkins that runs it, in Docker. That is a controller, a build agent with
+  every tool, and a Docker engine only for the builds. Settings live in code
+  ([Configuration as Code](https://www.jenkins.io/projects/jcasc/)), and jobs are made from
+  `projects.txt`.
+
+| Project                                                               | Folder in Jenkins   |
+| --------------------------------------------------------------------- | ------------------- |
+| [Tracklane](https://github.com/Chaitanya-NK/tracklane)                | Tracklane           |
+| [Migration Rehearsal](https://github.com/Chaitanya-NK/migration-rehearsal) | Migration Rehearsal |
+
+Each project gets two jobs:
+
+| Job            | When                         | What                                                                              |
+| -------------- | ---------------------------- | --------------------------------------------------------------------------------- |
+| **CI**         | Every commit on every branch | All checks; GitHub shows the result next to the commit                            |
+| **Production** | When you start it            | All checks on `main`, the images, **your approval**, the deployment, a smoke test |
+
+If a new version fails its smoke test, Production puts the version before back.
+
+## Every day
+
+```bash
+make up      # start it, or apply new settings (also after changing projects.txt)
+make stop    # stop it, and keep its data
+```
+
+It's at <http://jenkins.localhost:18080>, user `admin`. Jenkins asks GitHub for new commits
+every minute, because GitHub can't call your machine. **While your machine is off, nothing is
+checked or deployed.** The sites keep running.
+
+**To deploy:** open the project's **Production** job → **Build with Parameters** → patch, minor
+or major. When the checks pass, it waits up to a day for you to press **Deploy**. To put an
+older version back, start it with that version in `EXISTING`.
+
+## Set it up
+
+You need Docker, the AWS CLI (signed in with `make aws-login`, profile `atrium-infra` or
+`JENKINS_AWS_PROFILE`), `jq` and `make`. The secrets live in AWS Secrets Manager as
+`jenkins/ci` (account and region in `settings.env`). Nothing secret is stored on disk.
+
+**Coming from Migration Rehearsal's own Jenkins?** Copy its secrets. Its SSH key for the
+server comes along, so its server needs no change:
+
+```bash
+make import FROM=rehearsal/ci
+```
+
+Stop the old Jenkins in that repository (`docker compose -p rehearsal-jenkins down`). Once
+this one works, delete its data with `docker volume rm $(docker volume ls -q --filter label=com.docker.compose.project=rehearsal-jenkins)`.
+
+**Starting fresh?**
+
+```bash
+make secrets
+```
+
+It asks for:
+
+- your GitHub login;
+- a [classic token](https://github.com/settings/tokens/new?scopes=repo,write:packages&description=jenkins)
+  with `repo` and `write:packages` (the registry doesn't take fine-grained tokens);
+- a password for `admin`.
+
+It makes the SSH keys itself.
+
+Then `make up`. The first start downloads several GB (Go, Node, Chromium, Trivy…) and takes a
+while.
+
+**Every server must know Jenkins' key.** `make key` prints the public key. It goes in each
+project's Terraform `ssh_keys`.
+
+## Add a project
+
+1. Add a line to `jenkins/projects.txt`:
+
+   ```text
+   my-app    Chaitanya-NK/my-app    My App
+   ```
+
+2. Put a `Jenkinsfile` at the root of that repository:
+
+   ```groovy
+   @Library('pipelines') _
+   standardPipeline(
+     site: 'my-app.chaitanya-nk.com',
+     checks: [
+       [name: 'Get dependencies', run: 'scripts/ci.sh prepare'],
+       [parallel: [
+         'Lint and tests': 'scripts/ci.sh test',
+         'Secrets in the history': 'scripts/ci.sh secrets',
+       ]],
+       [name: 'Build image', run: 'scripts/ci.sh image "$VERSION"', images: true],
+       [name: 'Scan image', run: 'scripts/ci.sh scan "$VERSION"', images: true],
+     ],
+   )
+   ```
+
+3. If it needs a tool the agent lacks, add it to `jenkins/agent.Dockerfile`.
+4. Run `make up`.
+
+### What the repository provides
+
+Production calls these by default; each can be changed in the `Jenkinsfile`:
+
+| Setting       | Default                               | What it must do                                                         |
+| ------------- | ------------------------------------- | ----------------------------------------------------------------------- |
+| `publish`     | `scripts/ci.sh push "$VERSION"`       | Push the images built by the checks (it runs logged in to `ghcr.io`)    |
+| `deploy`      | `scripts/server.sh deploy "$VERSION"` | Start the version on the server, over SSH as `$SERVER` with `$SERVER_KEY` |
+| `smoke`       | `scripts/smoke.sh "$SITE" "$VERSION"` | Exit non-zero if the live site doesn't work                             |
+| `rollback`    | `scripts/server.sh back "$VERSION"`   | Put the version before back                                             |
+| `serverReady` | `deploy/server/known_hosts`           | A file that exists once the server does (checked first)                 |
+| `sbom`        | `reports/*.sbom.json`                 | Kept with the build                                                     |
+| `junit`       | `reports/*.xml`                       | Test reports, shown in Jenkins                                          |
+| `archive`     | none                                  | More files to keep, such as `['apps/web/playwright-report/**']`         |
+| `imagesOn`    | every branch                          | Branches where CI also runs the `images: true` checks, such as `['main']` |
+| `serverUser`  | `ubuntu`                              |                                                                         |
+
+Commands run with `VERSION` in their environment (`v0.0.0-ci` in CI). The Production job
+also sets `SITE` and `SERVER`. Versions are Git tags `vX.Y.Z`; Production makes the next one and
+pushes the tag.
+
+### Credentials the pipelines can use
+
+| ID       | What                                                                     |
+| -------- | ------------------------------------------------------------------------ |
+| `github` | Your login and token: clones, commit statuses, tags, `ghcr.io`           |
+| `server` | Jenkins' SSH key for the production servers (public half: `make key`)    |
+
+All projects share one deploy key. Jenkins holds every project's key anyway, so separate keys
+wouldn't make the machine safer. One key keeps setup to one line per server.
+
+## Changing the library
+
+`main` is what every pipeline loads, so a change reaches all projects at their next build.
+Run `make check` first; it runs the library's tests in `test/run.groovy` against stubs of
+Jenkins' steps. To try a change on one project first, push it to a branch and point that
+project's Jenkinsfile at it: `@Library('pipelines@my-branch') _`.
+
+## Good to know
+
+- **Memory:** one build at a time by default, because a build needs about 4 GB. With more to
+  spare, set `JENKINS_EXECUTORS=2` before `make up`.
+- **Arm images:** servers are Arm (Graviton). The `binfmt` service lets an Intel/AMD machine
+  build for Arm, at the cost of a slower dependency install.
+- **Builds can't touch your containers:** they have a Docker engine of their own.
+- **Who can push can deploy:** whoever can push a branch to a project can run code with these
+  credentials, because a branch brings its own Jenkinsfile. Forks are ignored. Give write
+  access only to people you'd let deploy.
+- **Settings live here:** changes made in Jenkins' browser UI are lost at the next start.
+- **Plugin updates:** plugins take their newest versions when the image builds. To update:
+  `docker compose -f jenkins/compose.yaml build --pull --no-cache controller`, then `make up`.

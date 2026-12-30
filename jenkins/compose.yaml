@@ -1,0 +1,58 @@
+# One Jenkins on your own machine for every project in projects.txt: "make up".
+# See README.md.
+name: shared-jenkins
+
+services:
+  controller:
+    build: { context: ., dockerfile: controller.Dockerfile }
+    restart: unless-stopped
+    ports: ["127.0.0.1:${JENKINS_PORT:-18080}:8080"]
+    environment:
+      JAVA_OPTS: "-Xmx1g -Djenkins.install.runSetupWizard=false -Duser.timezone=${JENKINS_TIMEZONE:-Asia/Kolkata}"
+      CASC_JENKINS_CONFIG: /usr/share/jenkins/config/jenkins.yaml
+      JENKINS_PORT: "${JENKINS_PORT:-18080}"
+      JENKINS_EXECUTORS: "${JENKINS_EXECUTORS:-1}"
+      JENKINS_PASSWORD: "${JENKINS_PASSWORD:?run make secrets}"
+      JENKINS_AGENT_KEY: "${JENKINS_AGENT_KEY:?run make secrets}"
+      CI_GITHUB_USER: "${CI_GITHUB_USER:?run make secrets}"
+      CI_GITHUB_TOKEN: "${CI_GITHUB_TOKEN:?run make secrets}"
+      DEPLOY_KEY: "${DEPLOY_KEY:?run make secrets}"
+    volumes: ["home:/var/jenkins_home"]
+    depends_on: [agent]
+
+  agent:
+    build: { context: ., dockerfile: agent.Dockerfile }
+    restart: unless-stopped
+    environment:
+      JENKINS_AGENT_SSH_PUBKEY: "${JENKINS_AGENT_PUBLIC_KEY:?start it with make up}"
+    volumes:
+      - agent:/home/jenkins/agent
+      - ci:/ci
+
+  # A Docker engine only for the builds. They never see the engine of your machine, so a
+  # broken build cannot touch your other containers. It shares /ci with the agent, because
+  # builds mount folders from there into their containers. Its socket is there too: the
+  # image hides what is in /run.
+  docker:
+    image: docker:29-dind
+    restart: unless-stopped
+    privileged: true
+    command: ["dockerd", "--host=unix:///ci/docker.sock", "--group=1000"]
+    volumes:
+      - docker:/var/lib/docker
+      - ci:/ci
+    depends_on: [binfmt]
+
+  # Lets an Intel/AMD machine build images for Arm servers (Graviton). On an Arm machine it
+  # changes nothing. It runs once at every start.
+  binfmt:
+    image: tonistiigi/binfmt:latest
+    privileged: true
+    command: ["--install", "arm64"]
+    restart: "no"
+
+volumes:
+  home:
+  agent:
+  ci:
+  docker:

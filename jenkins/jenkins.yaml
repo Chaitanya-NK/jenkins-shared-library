@@ -1,0 +1,97 @@
+# All settings of Jenkins. Change them here and run "make up": changes made in the browser
+# are lost at the next start.
+jenkins:
+  systemMessage: "Shared Jenkins. Settings: Chaitanya-NK/jenkins-shared-library, folder jenkins."
+  numExecutors: 0
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: "${JENKINS_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+  nodes:
+    - permanent:
+        name: build
+        labelString: build
+        # One build at a time by default: each needs about 4 GB of memory.
+        numExecutors: ${JENKINS_EXECUTORS:-1}
+        mode: EXCLUSIVE
+        remoteFS: /home/jenkins/agent
+        retentionStrategy: always
+        launcher:
+          ssh:
+            host: agent
+            port: 22
+            credentialsId: agent
+            # They talk only inside their own Docker network.
+            sshHostKeyVerificationStrategy: nonVerifyingKeyVerificationStrategy
+        nodeProperties:
+          - envVars:
+              env:
+                - { key: DOCKER_HOST, value: "unix:///ci/docker.sock" }
+                - { key: CI_DOCKER_HOST, value: docker }
+                - { key: TMPDIR, value: /ci/tmp }
+                - { key: GOPATH, value: /ci/cache/go }
+                - { key: GOCACHE, value: /ci/cache/go-build }
+                - { key: GOLANGCI_LINT_CACHE, value: /ci/cache/golangci-lint }
+                - { key: GOTOOLCHAIN, value: local }
+                - { key: TF_PLUGIN_CACHE_DIR, value: /ci/cache }
+                - { key: TRIVY_CACHE_DIR, value: /ci/cache/trivy }
+                - { key: npm_config_store_dir, value: /ci/cache/pnpm }
+                - { key: PLAYWRIGHT_BROWSERS_PATH, value: /ms-playwright }
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - basicSSHUserPrivateKey:
+              id: agent
+              scope: SYSTEM
+              username: jenkins
+              privateKeySource:
+                directEntry: { privateKey: "${JENKINS_AGENT_KEY}" }
+          - usernamePassword:
+              id: github
+              scope: GLOBAL
+              description: "Reads repositories and this library, reports results, pushes tags and images"
+              username: "${CI_GITHUB_USER}"
+              password: "${CI_GITHUB_TOKEN}"
+          - basicSSHUserPrivateKey:
+              id: server
+              scope: GLOBAL
+              description: "Logs in to the production servers (each one knows its public key: make key)"
+              username: ubuntu
+              privateKeySource:
+                directEntry: { privateKey: "${DEPLOY_KEY}" }
+
+# jobs.groovy reads projects.txt from the controller's disk. Only this file defines jobs, and
+# only whoever can change this repository can change it.
+security:
+  globalJobDslSecurityConfiguration:
+    useScriptSecurity: false
+
+unclassified:
+  location:
+    # Browsers send every name that ends in .localhost to your own machine. GitHub does not
+    # accept links to plain "localhost".
+    url: "http://jenkins.localhost:${JENKINS_PORT}/"
+  # The library that every Jenkinsfile loads with @Library('pipelines') _
+  globalLibraries:
+    libraries:
+      - name: pipelines
+        defaultVersion: main
+        implicit: false
+        allowVersionOverride: true
+        includeInChangesets: false
+        retriever:
+          modernSCM:
+            scm:
+              git:
+                remote: https://github.com/Chaitanya-NK/jenkins-shared-library.git
+                credentialsId: github
+
+jobs:
+  - file: /usr/share/jenkins/config/jobs.groovy
