@@ -1,4 +1,7 @@
 # The shared Jenkins. Every command reads its secrets from AWS (settings.env).
+# Your AWS profile and config file can go in .env (see .env.example).
+-include .env
+export
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
@@ -8,7 +11,8 @@ help: ## Show this list
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
 aws-login: ## Sign in to AWS
-	@AWS_CONFIG_FILE="$${JENKINS_AWS_CONFIG_FILE:-$$HOME/.aws/config}" aws sso login --profile "$${JENKINS_AWS_PROFILE:-atrium-infra}"
+	@config="$${JENKINS_AWS_CONFIG_FILE:-$$HOME/.aws/config}"; \
+	AWS_CONFIG_FILE="$${config/#\~/$$HOME}" aws sso login --profile "$${JENKINS_AWS_PROFILE:-atrium-infra}"
 
 secrets: ## Type in the secrets of Jenkins, or replace one
 	@scripts/jenkins.sh secrets

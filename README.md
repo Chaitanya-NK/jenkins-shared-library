@@ -40,8 +40,10 @@ older version back, start it with that version in `EXISTING`.
 
 ## Set it up
 
-You need Docker, the AWS CLI (signed in with `make aws-login`, profile `atrium-infra` or
-`JENKINS_AWS_PROFILE`), `jq` and `make`. The secrets live in AWS Secrets Manager as
+You need Docker, the AWS CLI, `jq` and `make`. Copy `.env.example` to `.env` and point it at
+your AWS profile: `JENKINS_AWS_PROFILE`, default `atrium-infra`, plus `JENKINS_AWS_CONFIG_FILE`
+if that profile lives in another config file. Migration Rehearsal's `.env` has the same values
+as `REHEARSAL_AWS_PROFILE` and `REHEARSAL_AWS_CONFIG_FILE`. Then sign in: `make aws-login`. The secrets live in AWS Secrets Manager as
 `jenkins/ci` (account and region in `settings.env`). Nothing secret is stored on disk.
 
 **Coming from Migration Rehearsal's own Jenkins?** Copy its secrets. Its SSH key for the

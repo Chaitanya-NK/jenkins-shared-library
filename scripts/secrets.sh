@@ -8,9 +8,16 @@
 # It uses its own variables, not AWS_PROFILE, because those may belong to your employer:
 #   JENKINS_AWS_PROFILE      default atrium-infra
 #   JENKINS_AWS_CONFIG_FILE  optional, another AWS config file
+# Both can go in .env at the root of the repository.
 set -euo pipefail
 # shellcheck source=../settings.env
 . "$(dirname "$0")/../settings.env"
+if [ -f "$(dirname "$0")/../.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$(dirname "$0")/../.env"
+  set +a
+fi
 if [ -n "${JENKINS_AWS_CONFIG_FILE:-}" ]; then
   export AWS_CONFIG_FILE="${JENKINS_AWS_CONFIG_FILE/#\~/$HOME}"
 fi
@@ -59,7 +66,7 @@ case "$command" in
     [ "$secret" = "$SECRET_ID" ] || { echo "Only $SECRET_ID is written here." >&2 && exit 1; }
     check_account
     ;;
-  *) sed -n '2,10s/^# \{0,1\}//p' "$0" && exit 1 ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "$0" && exit 1 ;;
 esac
 shift 2
 
