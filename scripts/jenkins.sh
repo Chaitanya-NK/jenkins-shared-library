@@ -92,7 +92,7 @@ case "${1:-}" in
     JENKINS_AGENT_PUBLIC_KEY="$(public_key "${JENKINS_AGENT_KEY:?run make secrets first}")"
     export JENKINS_AGENT_PUBLIC_KEY
     docker compose -f jenkins/compose.yaml up --build --detach --remove-orphans
-    echo "Jenkins starts at http://jenkins.localhost:${JENKINS_PORT:-18080}. The user is \"admin\"."
+    echo "Jenkins starts at http://jenkins.localhost:${JENKINS_PORT:-18081}. The user is \"admin\"."
     ;;
   with-key) public_key "${DEPLOY_KEY:?run make secrets first}" ;;
   stop)

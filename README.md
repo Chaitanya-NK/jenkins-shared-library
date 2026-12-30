@@ -30,7 +30,7 @@ make up      # start it, or apply new settings (also after changing projects.txt
 make stop    # stop it, and keep its data
 ```
 
-It's at <http://jenkins.localhost:18080> (or `JENKINS_PORT` from `.env`), user `admin`. Jenkins asks GitHub for new commits
+It's at <http://jenkins.localhost:18081> (or `JENKINS_PORT` from `.env`), user `admin`. Jenkins asks GitHub for new commits
 every minute, because GitHub can't call your machine. **While your machine is off, nothing is
 checked or deployed.** The sites keep running.
 
