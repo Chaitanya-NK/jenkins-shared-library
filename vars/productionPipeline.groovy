@@ -17,6 +17,7 @@
 //   sbom         'reports/*.sbom.json'                     kept with the build
 //   serverUser   'ubuntu'
 //   registry     'ghcr.io'
+//   buildTimeoutMinutes  120   the checks and the image build, which is slow when emulated
 def call(Map config) {
   if (!config.site) {
     error 'standardPipeline needs site, such as site: "example.chaitanya-nk.com".'
@@ -30,6 +31,7 @@ def call(Map config) {
     sbom: 'reports/*.sbom.json',
     serverUser: 'ubuntu',
     registry: 'ghcr.io',
+    buildTimeoutMinutes: 120,
   ] + config
   // Filled in by the first stage, read by the others.
   def state = [version: '', commit: '', release: true]
@@ -80,11 +82,12 @@ def call(Map config) {
           expression { state.release }
         }
         agent { label 'build' }
-        options { timeout(time: 60, unit: 'MINUTES') }
         steps {
           sh "git checkout --quiet --force ${state.commit}"
           script {
-            runChecks(settings, state.version, true)
+            timeout(time: settings.buildTimeoutMinutes as int, unit: 'MINUTES') {
+              runChecks(settings, state.version, true)
+            }
           }
           archiveArtifacts artifacts: settings.sbom, fingerprint: true, allowEmptyArchive: true
         }

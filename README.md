@@ -122,6 +122,8 @@ Production calls these by default; each can be changed in the `Jenkinsfile`:
 | `archive`     | none                                  | More files to keep, such as `['apps/web/playwright-report/**']`         |
 | `imagesOn`    | every branch                          | Branches where CI also runs the `images: true` checks, such as `['main']` |
 | `serverUser`  | `ubuntu`                              |                                                                         |
+| `ciTimeoutMinutes`    | `60`                          | How long CI's checks may take                                            |
+| `buildTimeoutMinutes` | `120`                         | How long Production's checks and image build may take                    |
 
 Commands run with `VERSION` in their environment (`v0.0.0-ci` in CI). The Production job
 also sets `SITE` and `SERVER`. Versions are Git tags `vX.Y.Z`; Production makes the next one and
