@@ -1,23 +1,31 @@
-// Production: checks main, builds a version, waits for a person, and puts it on the server.
-// If the new version doesn't work, the version before comes back. Every stage uses the same
-// commit, even if somebody merges in the meantime.
+// Production: checks main, builds a version, waits for a person, puts it on the server, tests
+// the live site, and publishes a GitHub Release. If the new version doesn't work, the version
+// before comes back. Every stage uses the same commit, even if somebody merges meanwhile.
 //
 // The job has two parameters (jenkins/jobs.groovy): BUMP (patch, minor, major) for a new
 // version, or EXISTING (such as v0.3.0) to put an older one back.
 //
-// Settings, with their defaults. Commands run with VERSION, SITE, SERVER (user@site) and,
-// while deploying, SERVER_KEY (a file with the SSH key) in their environment.
+// Every command runs with the build's identity in its environment:
+//   VERSION      v1.2.3
+//   COMMIT       the full Git commit
+//   BUILT_AT     when this run started, UTC (ISO 8601)
+//   RELEASE_BUILD  the number of the Production run that built it (empty when EXISTING)
+// Deploying adds SITE, SERVER (user@site) and SERVER_KEY (a file with the SSH key).
+//
+// Settings, with their defaults:
 //   site         required, e.g. 'tracklane.chaitanya-nk.com'
 //   checks       the same list as CI; image steps always run here
 //   publish      'scripts/ci.sh push "$VERSION"'          push the images (logged in to ghcr.io)
 //   deploy       'scripts/server.sh deploy "$VERSION"'
-//   smoke        'scripts/smoke.sh "$SITE" "$VERSION"'      test the live site
+//   smoke        'scripts/smoke.sh "$SITE" "$VERSION"'      test the live site; it may write
+//                                                         JUnit to reports/smoke*.xml
 //   rollback     'scripts/server.sh back "$VERSION"'        put the version before back
 //   serverReady  'deploy/server/known_hosts'               must exist and not be empty
 //   sbom         'reports/*.sbom.json'                     kept with the build
 //   serverUser   'ubuntu'
 //   registry     'ghcr.io'
 //   buildTimeoutMinutes  120   the checks and the image build, which is slow when emulated
+//   githubRelease        true  publish a GitHub Release with notes from the commits
 def call(Map config) {
   if (!config.site) {
     error 'standardPipeline needs site, such as site: "example.chaitanya-nk.com".'
@@ -32,9 +40,10 @@ def call(Map config) {
     serverUser: 'ubuntu',
     registry: 'ghcr.io',
     buildTimeoutMinutes: 120,
+    githubRelease: true,
   ] + config
   // Filled in by the first stage, read by the others.
-  def state = [version: '', commit: '', release: true]
+  def state = [version: '', commit: '', previous: '', builtAt: '', release: true]
 
   pipeline {
     agent none
@@ -56,7 +65,9 @@ def call(Map config) {
           script {
             def existing = (params.EXISTING ?: '').trim()
             state.release = existing == ''
+            state.builtAt = sh(script: 'date -u +%Y-%m-%dT%H:%M:%SZ', returnStdout: true).trim()
             if (state.release) {
+              state.previous = nextVersion.latest()
               state.version = nextVersion(params.BUMP ?: 'patch')
               state.commit = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
             } else {
@@ -68,7 +79,10 @@ def call(Map config) {
               state.commit = sh(script: "git rev-parse 'refs/tags/${existing}^{commit}'", returnStdout: true).trim()
             }
             currentBuild.displayName = "${state.version} (#${env.BUILD_NUMBER})"
-            // Better now than after half an hour of checks.
+            currentBuild.description = state.release ?
+              "New: ${state.version} from ${state.commit.take(7)}" + (state.previous ? " (after ${state.previous})" : '') :
+              "Again: ${state.version} (${state.commit.take(7)})"
+            // Better now than after an hour of checks.
             if (sh(script: "test -s '${settings.serverReady}'", returnStatus: true) != 0) {
               error "There is no server yet: ${settings.serverReady} is missing or empty."
             }
@@ -86,7 +100,7 @@ def call(Map config) {
           sh "git checkout --quiet --force ${state.commit}"
           script {
             timeout(time: settings.buildTimeoutMinutes as int, unit: 'MINUTES') {
-              runChecks(settings, state.version, true)
+              runChecks(settings, state.version, true, identity(state))
             }
           }
           archiveArtifacts artifacts: settings.sbom, fingerprint: true, allowEmptyArchive: true
@@ -112,7 +126,7 @@ def call(Map config) {
         steps {
           sh "git checkout --quiet --force ${state.commit}"
           withCredentials([usernamePassword(credentialsId: 'github', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_TOKEN')]) {
-            withEnv(["VERSION=${state.version}", "REGISTRY=${settings.registry}"]) {
+            withEnv(identity(state) + ["REGISTRY=${settings.registry}"]) {
               sh """
                 export DOCKER_CONFIG="\$(mktemp -d)"
                 trap 'rm -rf "\$DOCKER_CONFIG"' EXIT
@@ -132,17 +146,13 @@ def call(Map config) {
         options { timeout(time: 20, unit: 'MINUTES') }
         steps {
           sh "git checkout --quiet --force ${state.commit}"
-          withCredentials([sshUserPrivateKey(credentialsId: 'server', keyFileVariable: 'SERVER_KEY')]) {
-            withEnv([
-              "VERSION=${state.version}",
-              "SITE=${settings.site}",
-              "SERVER=${settings.serverUser}@${settings.site}",
-            ]) {
+          script {
+            onServer(settings, state) {
               sh """
-                if ${settings.deploy} && ${settings.smoke}; then
+                if ${settings.deploy}; then
                   exit 0
                 fi
-                echo "\$VERSION does not work, so the version before comes back."
+                echo "\$VERSION did not start, so the version before comes back."
                 ${settings.rollback}
                 exit 1
               """
@@ -150,6 +160,73 @@ def call(Map config) {
           }
         }
       }
+
+      stage('Smoke test') {
+        agent { label 'build' }
+        options { timeout(time: 10, unit: 'MINUTES') }
+        steps {
+          sh "git checkout --quiet --force ${state.commit} && rm -rf reports/smoke*.xml"
+          script {
+            def passed = false
+            try {
+              onServer(settings, state) {
+                sh settings.smoke
+              }
+              passed = true
+            } finally {
+              junit testResults: 'reports/smoke*.xml', allowEmptyResults: true
+              if (!passed) {
+                echo "The live site fails its smoke test, so the version before comes back."
+                onServer(settings, state) {
+                  sh settings.rollback
+                }
+              }
+            }
+          }
+        }
+      }
+
+      stage('Release') {
+        when {
+          beforeAgent true
+          expression { state.release && settings.githubRelease }
+        }
+        agent { label 'build' }
+        steps {
+          sh "git checkout --quiet --force ${state.commit}"
+          withCredentials([gitUsernamePassword(credentialsId: 'github')]) {
+            sh 'git fetch --quiet --tags --force origin'
+          }
+          script {
+            def notes = releaseNotes(
+              version: state.version, previous: state.previous, commit: state.commit,
+              build: env.BUILD_NUMBER, builtAt: state.builtAt, site: settings.site,
+            )
+            writeFile file: "reports/${state.version}.md", text: notes, encoding: 'UTF-8'
+            archiveArtifacts artifacts: "reports/${state.version}.md"
+            githubRelease(tag: state.version, notes: notes)
+          }
+        }
+      }
+    }
+  }
+}
+
+// What the commands know about the build they belong to.
+List identity(Map state) {
+  return [
+    "VERSION=${state.version}",
+    "COMMIT=${state.commit}",
+    "BUILT_AT=${state.builtAt}",
+    "RELEASE_BUILD=${state.release ? env.BUILD_NUMBER : ''}",
+  ]
+}
+
+// Runs body with the server's address, its SSH key and the build's identity.
+def onServer(Map settings, Map state, Closure body) {
+  withCredentials([sshUserPrivateKey(credentialsId: 'server', keyFileVariable: 'SERVER_KEY')]) {
+    withEnv(identity(state) + ["SITE=${settings.site}", "SERVER=${settings.serverUser}@${settings.site}"]) {
+      body()
     }
   }
 }

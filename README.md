@@ -19,9 +19,34 @@ Each project gets two jobs:
 | Job            | When                         | What                                                                              |
 | -------------- | ---------------------------- | --------------------------------------------------------------------------------- |
 | **CI**         | Every commit on every branch | All checks; GitHub shows the result next to the commit                            |
-| **Production** | When you start it            | All checks on `main`, the images, **your approval**, the deployment, a smoke test |
+| **Production** | When you start it            | All checks on `main`, the images, **your approval**, the deployment, a smoke test, a GitHub Release |
 
-If a new version fails its smoke test, Production puts the version before back.
+Production's stages: **Choose the version → Check and build → Approve → Publish → Deploy →
+Smoke test → Release**. If the new version doesn't start, or fails its smoke test, the version
+before comes back and the run fails; there is no GitHub Release for it.
+
+## Releases
+
+Every release is a version (`vX.Y.Z`, a Git tag), made from exactly one commit by one
+Production run:
+
+| What                       | Where it shows                                                              |
+| -------------------------- | --------------------------------------------------------------------------- |
+| The version                | the tag, the image tag, the app (health endpoint, and its own UI)           |
+| The commit, build and time | `COMMIT`, `RELEASE_BUILD`, `BUILT_AT`: baked into the image, checked live by the smoke test |
+| Release notes              | the GitHub Release, grouped from the commit subjects (Conventional Commits) |
+| Smoke test results         | the Tests tab of the run (`reports/smoke.xml`), one test per check          |
+| Bill of materials          | the run's artifacts (`reports/*.sbom.json`)                                 |
+
+Release notes come from the commit subjects since the version before: `feat:` under Features,
+`fix:` under Fixes, `perf:`, `security:`, anything with `!` (such as `feat(api)!:`) under
+Breaking changes, and the rest under Other changes. Good subjects make good notes.
+
+**Which version?** `patch` for fixes only, `minor` for anything new, `major` for a change that
+breaks what users or API clients rely on. Below 1.0.0, `minor` may break things.
+
+**Putting an older version back:** `EXISTING = v0.3.0` skips the checks, deploys that image again and
+runs the smoke test. It makes no release.
 
 ## Every day
 
@@ -122,11 +147,14 @@ Production calls these by default; each can be changed in the `Jenkinsfile`:
 | `archive`     | none                                  | More files to keep, such as `['apps/web/playwright-report/**']`         |
 | `imagesOn`    | every branch                          | Branches where CI also runs the `images: true` checks, such as `['main']` |
 | `serverUser`  | `ubuntu`                              |                                                                         |
+| `githubRelease` | `true`                              | Publish a GitHub Release with notes after the smoke test passes         |
 | `ciTimeoutMinutes`    | `60`                          | How long CI's checks may take                                            |
 | `buildTimeoutMinutes` | `120`                         | How long Production's checks and image build may take                    |
 
-Commands run with `VERSION` in their environment (`v0.0.0-ci` in CI). The Production job
-also sets `SITE` and `SERVER`. Versions are Git tags `vX.Y.Z`; Production makes the next one and
+Commands run with `VERSION` in their environment (`v0.0.0-ci` in CI), and with the build's
+identity: `COMMIT`, `BUILT_AT` and `RELEASE_BUILD` (the Production run's number; empty in CI and
+when putting an older version back). The image build should bake them in. The smoke test should
+check them on the live site. Deploying also sets `SITE`, `SERVER` and `SERVER_KEY`. Versions are Git tags `vX.Y.Z`; Production makes the next one and
 pushes the tag.
 
 ### Credentials the pipelines can use

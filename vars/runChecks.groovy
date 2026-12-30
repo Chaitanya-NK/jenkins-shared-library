@@ -3,12 +3,12 @@
 //   [name: 'Lint', run: 'scripts/ci.sh lint']
 //   [parallel: ['Go': 'scripts/ci.sh go', 'Web': 'scripts/ci.sh web']]
 //   [name: 'Build image', run: 'scripts/ci.sh image "$VERSION"', images: true]
-// Commands run with VERSION in their environment. Entries with images: true run only when
-// images is true. Test reports (config.junit) and other files (config.archive) are kept even
+// Commands run with VERSION in their environment, plus any extra NAME=value given in env.
+// Entries with images: true run only when images is true. Test reports (config.junit) and other files (config.archive) are kept even
 // when a check fails.
-def call(Map config, String version, boolean images) {
+def call(Map config, String version, boolean images, List env = []) {
   def checks = config.checks ?: []
-  withEnv(["VERSION=${version}"]) {
+  withEnv(["VERSION=${version}"] + env) {
     try {
       for (int i = 0; i < checks.size(); i++) {
         def check = checks[i]

@@ -26,6 +26,30 @@ check 'major', version.next('v1.2.3\nv1.9.9', 'major') == 'v2.0.0'
 check 'other tags are ignored', version.next('v1.2.3\nv9.0.0-rc1\nlatest', 'patch') == 'v1.2.4'
 check 'sorts numbers, not text', version.next('v0.9.0\nv0.10.0', 'patch') == 'v0.10.1'
 
+check 'newest tag', version.newest('v0.9.0\nv0.10.0\nv1.0.0-rc1') == 'v0.10.0'
+check 'newest of none is empty', version.newest('') == ''
+
+// releaseNotes
+def notes = load('releaseNotes', [:]).format([
+  "feat(web): show the version in the user menu\u001fa1b2c3d",
+  "fix: keep the session after a deploy\u001fb2c3d4e",
+  "feat(api)!: drop the v0 endpoints\u001fc3d4e5f",
+  "docs(docs): explain releases\u001fd4e5f6a",
+  "Merge something odd\u001fe5f6a7b",
+].join('\n'), [version: 'v0.2.0', previous: 'v0.1.0', commit: '0123456789abcdef', build: '7', builtAt: '2026-12-30T12:00:00Z', site: 'example.com'])
+check 'notes: breaking first', notes.indexOf('### Breaking changes') < notes.indexOf('### Features')
+check 'notes: scoped features', notes.contains('- **web:** show the version in the user menu (a1b2c3d)')
+check 'notes: unscoped fixes', notes.contains('### Fixes\n\n- keep the session after a deploy (b2c3d4e)')
+check 'notes: the rest under other changes', notes.contains('- **docs:** explain releases (d4e5f6a)') && notes.contains('- Merge something odd (e5f6a7b)')
+check 'notes: the build is named', notes.contains('build #7') && notes.contains('`0123456789ab`') && notes.contains('since v0.1.0')
+def first = load('releaseNotes', [:]).format('', [version: 'v0.1.0', previous: '', commit: 'abc', build: '1', builtAt: 'x', site: 's'])
+check 'notes: an empty range says so', first.contains('No changes') && first.contains('first release')
+
+// githubRelease finds the repository
+def release = load('githubRelease', [:])
+check 'slug from https', release.slug('https://github.com/Chaitanya-NK/tracklane.git') == 'Chaitanya-NK/tracklane'
+check 'slug from ssh', release.slug('git@github.com:Chaitanya-NK/migration-rehearsal') == 'Chaitanya-NK/migration-rehearsal'
+
 // runChecks
 def log = []
 def steps = [
@@ -119,3 +143,4 @@ if (failures) {
   System.exit(1)
 }
 println 'all passed'
+

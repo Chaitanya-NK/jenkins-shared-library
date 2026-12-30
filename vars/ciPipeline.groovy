@@ -18,7 +18,7 @@ def call(Map config) {
           script {
             def images = config.imagesOn == null || (config.imagesOn as List).contains(env.BRANCH_NAME)
             timeout(time: (config.ciTimeoutMinutes ?: 60) as int, unit: 'MINUTES') {
-              runChecks(config, 'v0.0.0-ci', images)
+              runChecks(config, 'v0.0.0-ci', images, ["COMMIT=${env.GIT_COMMIT ?: ''}", 'RELEASE_BUILD='])
             }
           }
         }
