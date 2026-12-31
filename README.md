@@ -13,6 +13,7 @@ One Jenkins on your own machine for all projects, and the pipeline code they sha
 | --------------------------------------------------------------------- | ------------------- |
 | [Tracklane](https://github.com/Chaitanya-NK/tracklane)                | Tracklane           |
 | [Migration Rehearsal](https://github.com/Chaitanya-NK/migration-rehearsal) | Migration Rehearsal |
+| [Atrium](https://github.com/Chaitanya-NK/atrium)                      | Atrium              |
 
 Each project gets two jobs:
 

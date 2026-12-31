@@ -5,3 +5,4 @@
 # folder               GitHub repository                    Shown as
 tracklane              Chaitanya-NK/tracklane               Tracklane
 migration-rehearsal    Chaitanya-NK/migration-rehearsal     Migration Rehearsal
+atrium                 Chaitanya-NK/atrium                  Atrium
