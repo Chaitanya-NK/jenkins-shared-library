@@ -22,15 +22,15 @@ COPY --from=golang:1.27.5 /usr/local/go /usr/local/go
 COPY --from=golangci/golangci-lint:v2.14.0 /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 
 # Builds start with the normal PATH, so everything gets a link in a folder of it. pnpm for
-# both web apps; Chromium with its system libraries for Tracklane's end-to-end tests, at the
+# both web apps; the Vercel CLI for Atrium's deploys; Chromium with its system libraries for Tracklane's end-to-end tests, at the
 # Playwright version that Tracklane uses.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 RUN ln -s /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/ \
   && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
   && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-  && npm install --global pnpm@10.28.0 \
+  && npm install --global pnpm@10.28.0 vercel@69.12.0 \
   && npx --yes playwright@1.63.0 install --with-deps chromium \
   && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /ci/tmp /ci/cache \
   && chown -R jenkins:jenkins /ci /ms-playwright \
-  && for tool in go node pnpm docker golangci-lint terraform shellcheck gitleaks trivy; do command -v "$tool" || exit 1; done
+  && for tool in go node pnpm vercel docker golangci-lint terraform shellcheck gitleaks trivy; do command -v "$tool" || exit 1; done

@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=../settings.env
 . settings.env
-secrets=(JENKINS_PASSWORD JENKINS_AGENT_KEY CI_GITHUB_USER CI_GITHUB_TOKEN DEPLOY_KEY)
+secrets=(JENKINS_PASSWORD JENKINS_AGENT_KEY CI_GITHUB_USER CI_GITHUB_TOKEN DEPLOY_KEY ATRIUM_VERCEL_TOKEN ATRIUM_DATABASE_URL)
 if [[ "${1:-}" != with-* ]]; then
   unset "${secrets[@]}" # only the values in AWS count
 fi
@@ -67,9 +67,66 @@ enter_secrets() {
     export DEPLOY_KEY
     names+=(DEPLOY_KEY)
   fi
+  read -rsp "Atrium: a Vercel token (vercel.com/account/settings/tokens, scope: its team): " value
+  echo
+  if [ -n "$value" ]; then
+    export ATRIUM_VERCEL_TOKEN="$value"
+    names+=(ATRIUM_VERCEL_TOKEN)
+  fi
+  if is_new ATRIUM_DATABASE_URL; then
+    read -rp "Atrium: copy the database owner's connection string from atrium/prod now? [Y/n] " value
+  else
+    read -rp "Atrium: copy the database owner's connection string from atrium/prod again? [y/N] " value
+  fi
+  if [[ "$value" =~ ^[Yy] ]] || { [ -z "$value" ] && is_new ATRIUM_DATABASE_URL; }; then
+    ATRIUM_DATABASE_URL="$(atrium_database_url)" || return 1
+    export ATRIUM_DATABASE_URL
+    names+=(ATRIUM_DATABASE_URL)
+  fi
   if [ "${#names[@]}" -gt 0 ]; then
     scripts/secrets.sh push "$SECRET_ID" "${names[@]}"
   fi
+}
+
+# DATABASE_URL from Atrium's own secret, read with the same AWS sign-in as Jenkins' secrets.
+atrium_database_url() {
+  local config="${JENKINS_AWS_CONFIG_FILE:-}" url
+  [ -z "$config" ] || export AWS_CONFIG_FILE="${config/#\~/$HOME}"
+  url="$(aws --profile "${JENKINS_AWS_PROFILE:-atrium-infra}" --region "$AWS_REGION" \
+    secretsmanager get-secret-value --secret-id atrium/prod --query SecretString --output text |
+    jq -r '.DATABASE_URL // empty')" || true
+  if [[ "$url" != postgres* ]]; then
+    echo "Couldn't read DATABASE_URL from atrium/prod. Nothing is saved." >&2
+    return 1
+  fi
+  printf '%s' "$url"
+}
+
+# Waits until Jenkins answers, logged in as admin. The password goes to curl on stdin, never on
+# its command line.
+jenkins_ready() {
+  local url="http://localhost:${JENKINS_PORT:-18081}"
+  for _ in $(seq 150); do
+    if printf 'user = "admin:%s"\n' "$JENKINS_PASSWORD" | curl --config - --fail --silent --output /dev/null "$url/api/json"; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "Jenkins did not answer within five minutes: docker compose -f jenkins/compose.yaml logs controller" >&2
+  return 1
+}
+
+# Folders in projects.txt that Jenkins doesn't show. Jenkins makes a new project's jobs while it
+# is still starting, and then loads the jobs it found on disk before they existed, so the new
+# ones are on disk but missing until the next start.
+missing_projects() {
+  local url="http://localhost:${JENKINS_PORT:-18081}" folder code
+  while read -r folder _; do
+    [[ -z "$folder" || "$folder" == \#* ]] && continue
+    code="$(printf 'user = "admin:%s"\n' "$JENKINS_PASSWORD" |
+      curl --config - --silent --output /dev/null --write-out '%{http_code}' "$url/job/$folder/api/json")"
+    [ "$code" = 200 ] || echo "$folder"
+  done <jenkins/projects.txt
 }
 
 case "${1:-}" in
@@ -92,6 +149,15 @@ case "${1:-}" in
     JENKINS_AGENT_PUBLIC_KEY="$(public_key "${JENKINS_AGENT_KEY:?run make secrets first}")"
     export JENKINS_AGENT_PUBLIC_KEY
     docker compose -f jenkins/compose.yaml up --build --detach --remove-orphans
+    jenkins_ready
+    missing="$(missing_projects)"
+    if [ -n "$missing" ]; then
+      echo "New in projects.txt: $(echo "$missing" | xargs). Jenkins loads them on its next start, so it restarts once."
+      docker compose -f jenkins/compose.yaml restart controller
+      jenkins_ready
+      missing="$(missing_projects)"
+      [ -z "$missing" ] || { echo "Still missing after a restart: $(echo "$missing" | xargs)" >&2 && exit 1; }
+    fi
     echo "Jenkins starts at http://jenkins.localhost:${JENKINS_PORT:-18081}. The user is \"admin\"."
     ;;
   with-key) public_key "${DEPLOY_KEY:?run make secrets first}" ;;

@@ -17,6 +17,8 @@ services:
       CI_GITHUB_USER: "${CI_GITHUB_USER:?run make secrets}"
       CI_GITHUB_TOKEN: "${CI_GITHUB_TOKEN:?run make secrets}"
       DEPLOY_KEY: "${DEPLOY_KEY:?run make secrets}"
+      ATRIUM_VERCEL_TOKEN: "${ATRIUM_VERCEL_TOKEN:?run make secrets}"
+      ATRIUM_DATABASE_URL: "${ATRIUM_DATABASE_URL:?run make secrets}"
     volumes: ["home:/var/jenkins_home"]
     depends_on: [agent]
 

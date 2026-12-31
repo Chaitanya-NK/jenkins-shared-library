@@ -10,7 +10,8 @@
 //   COMMIT       the full Git commit
 //   BUILT_AT     when this run started, UTC (ISO 8601)
 //   RELEASE_BUILD  the number of the Production run that built it (empty when EXISTING)
-// Deploying adds SITE, SERVER (user@site) and SERVER_KEY (a file with the SSH key).
+// Deploying adds SITE, SERVER (user@site) and SERVER_KEY (a file with the SSH key), and each
+// variable named in secrets.
 //
 // Settings, with their defaults:
 //   site         required, e.g. 'tracklane.chaitanya-nk.com'
@@ -26,6 +27,13 @@
 //   registry     'ghcr.io'
 //   buildTimeoutMinutes  120   the checks and the image build, which is slow when emulated
 //   githubRelease        true  publish a GitHub Release with notes from the commits
+//   server       true                                       false: no server of its own (such as
+//                                                         Vercel): no serverReady check, no SSH key
+//   publish      may be null: no images to push (the version's tag is still pushed)
+//   secrets      [:]   NAME: 'credential-id' for each secret-text credential that migrate,
+//                      deploy, smoke and rollback get as the variable NAME
+//   migrate      null  a command run before Deploy, for new versions only (such as database
+//                      migrations); it should be safe to run again
 def call(Map config) {
   if (!config.site) {
     error 'standardPipeline needs site, such as site: "example.chaitanya-nk.com".'
@@ -41,6 +49,9 @@ def call(Map config) {
     registry: 'ghcr.io',
     buildTimeoutMinutes: 120,
     githubRelease: true,
+    server: true,
+    secrets: [:],
+    migrate: null,
   ] + config
   // Filled in by the first stage, read by the others.
   def state = [version: '', commit: '', previous: '', builtAt: '', release: true]
@@ -83,7 +94,7 @@ def call(Map config) {
               "New: ${state.version} from ${state.commit.take(7)}" + (state.previous ? " (after ${state.previous})" : '') :
               "Again: ${state.version} (${state.commit.take(7)})"
             // Better now than after an hour of checks.
-            if (sh(script: "test -s '${settings.serverReady}'", returnStatus: true) != 0) {
+            if (settings.server && sh(script: "test -s '${settings.serverReady}'", returnStatus: true) != 0) {
               error "There is no server yet: ${settings.serverReady} is missing or empty."
             }
           }
@@ -125,18 +136,41 @@ def call(Map config) {
         agent { label 'build' }
         steps {
           sh "git checkout --quiet --force ${state.commit}"
-          withCredentials([usernamePassword(credentialsId: 'github', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_TOKEN')]) {
-            withEnv(identity(state) + ["REGISTRY=${settings.registry}"]) {
-              sh """
-                export DOCKER_CONFIG="\$(mktemp -d)"
-                trap 'rm -rf "\$DOCKER_CONFIG"' EXIT
-                echo "\$REGISTRY_TOKEN" | docker login "\$REGISTRY" --username "\$REGISTRY_USER" --password-stdin
-                ${settings.publish}
-              """
+          script {
+            if (settings.publish) {
+              withCredentials([usernamePassword(credentialsId: 'github', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_TOKEN')]) {
+                withEnv(identity(state) + ["REGISTRY=${settings.registry}"]) {
+                  sh """
+                    export DOCKER_CONFIG="\$(mktemp -d)"
+                    trap 'rm -rf "\$DOCKER_CONFIG"' EXIT
+                    echo "\$REGISTRY_TOKEN" | docker login "\$REGISTRY" --username "\$REGISTRY_USER" --password-stdin
+                    ${settings.publish}
+                  """
+                }
+              }
             }
           }
           withCredentials([gitUsernamePassword(credentialsId: 'github')]) {
             sh "git tag --force ${state.version} ${state.commit} && git push origin ${state.version}"
+          }
+        }
+      }
+
+      // Before the new code goes live, so it finds the database it expects. A version put back
+      // with EXISTING skips it: migrations only add, so older code still runs.
+      stage('Migrate') {
+        when {
+          beforeAgent true
+          expression { state.release && settings.migrate }
+        }
+        agent { label 'build' }
+        options { timeout(time: 15, unit: 'MINUTES') }
+        steps {
+          sh "git checkout --quiet --force ${state.commit}"
+          script {
+            onServer(settings, state) {
+              sh settings.migrate
+            }
           }
         }
       }
@@ -222,10 +256,21 @@ List identity(Map state) {
   ]
 }
 
-// Runs body with the server's address, its SSH key and the build's identity.
+// Runs body with the build's identity, the site, the server's address and SSH key (unless
+// server is false), and the secrets the project asked for.
 def onServer(Map settings, Map state, Closure body) {
-  withCredentials([sshUserPrivateKey(credentialsId: 'server', keyFileVariable: 'SERVER_KEY')]) {
-    withEnv(identity(state) + ["SITE=${settings.site}", "SERVER=${settings.serverUser}@${settings.site}"]) {
+  def bindings = []
+  def vars = identity(state) + ["SITE=${settings.site}"]
+  if (settings.server) {
+    bindings << sshUserPrivateKey(credentialsId: 'server', keyFileVariable: 'SERVER_KEY')
+    vars << "SERVER=${settings.serverUser}@${settings.site}"
+  }
+  def names = (settings.secrets ?: [:]).keySet() as List
+  for (int i = 0; i < names.size(); i++) {
+    bindings << string(credentialsId: settings.secrets[names[i]], variable: names[i])
+  }
+  withCredentials(bindings) {
+    withEnv(vars) {
       body()
     }
   }

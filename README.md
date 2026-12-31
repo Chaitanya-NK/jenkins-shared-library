@@ -95,7 +95,9 @@ It asks for:
   with `repo` and `write:packages` (the registry doesn't take fine-grained tokens);
 - a password for `admin`.
 
-It makes the SSH keys itself.
+It makes the SSH keys itself. For Atrium it also asks for a Vercel token, and copies its
+database's owner connection string from `atrium/prod` (with the same AWS sign-in). If that
+password ever changes, run `make secrets` again and answer `y` to copy it again.
 
 Then `make up`. The first start downloads several GB (Go, Node, Chromium, Trivy…) and takes a
 while.
@@ -130,7 +132,9 @@ project's Terraform `ssh_keys`.
    ```
 
 3. If it needs a tool the agent lacks, add it to `jenkins/agent.Dockerfile`.
-4. Run `make up`.
+4. Run `make up`. Jenkins makes a new project's jobs while it starts, a moment before it loads
+   the jobs it has, so a new project would only show after the next start: `make up` notices
+   and restarts Jenkins once.
 
 ### What the repository provides
 
@@ -138,7 +142,7 @@ Production calls these by default; each can be changed in the `Jenkinsfile`:
 
 | Setting       | Default                               | What it must do                                                         |
 | ------------- | ------------------------------------- | ----------------------------------------------------------------------- |
-| `publish`     | `scripts/ci.sh push "$VERSION"`       | Push the images built by the checks (it runs logged in to `ghcr.io`)    |
+| `publish`     | `scripts/ci.sh push "$VERSION"`       | Push the images built by the checks (it runs logged in to `ghcr.io`); `null` when there are none |
 | `deploy`      | `scripts/server.sh deploy "$VERSION"` | Start the version on the server, over SSH as `$SERVER` with `$SERVER_KEY` |
 | `smoke`       | `scripts/smoke.sh "$SITE" "$VERSION"` | Exit non-zero if the live site doesn't work                             |
 | `rollback`    | `scripts/server.sh back "$VERSION"`   | Put the version before back                                             |
@@ -150,6 +154,9 @@ Production calls these by default; each can be changed in the `Jenkinsfile`:
 | `serverUser`  | `ubuntu`                              |                                                                         |
 | `githubRelease` | `true`                              | Publish a GitHub Release with notes after the smoke test passes         |
 | `ciTimeoutMinutes`    | `60`                          | How long CI's checks may take                                            |
+| `server`      | `true`                                | `false` for a site without a server of its own, such as Vercel: no `serverReady` check, no SSH key, no `SERVER` |
+| `secrets`     | `[:]`                                 | `NAME: 'credential-id'` for each secret-text credential that `migrate`, `deploy`, `smoke` and `rollback` get as `$NAME` |
+| `migrate`     | none                                  | Runs before Deploy, for new versions only (not with `EXISTING`), such as database migrations |
 | `buildTimeoutMinutes` | `120`                         | How long Production's checks and image build may take                    |
 
 Commands run with `VERSION` in their environment (`v0.0.0-ci` in CI), and with the build's
@@ -164,6 +171,8 @@ pushes the tag.
 | -------- | ------------------------------------------------------------------------ |
 | `github` | Your login and token: clones, commit statuses, tags, `ghcr.io`           |
 | `server` | Jenkins' SSH key for the production servers (public half: `make key`)    |
+| `vercel` | Atrium: a Vercel token, to deploy and roll back                          |
+| `atrium-database` | Atrium: its production database's owner connection string, for migrations |
 
 All projects share one deploy key. Jenkins holds every project's key anyway, so separate keys
 wouldn't make the machine safer. One key keeps setup to one line per server.

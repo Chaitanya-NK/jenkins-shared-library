@@ -103,6 +103,28 @@ pick('tracklane/ci/main')
 pick('tracklane/ci/production') // a branch named production is still CI
 check 'production job runs production, branches run CI', picked == ['production', 'ci', 'ci']
 
+// productionPipeline: what deploy, smoke and rollback commands get
+def bound = []
+def prodSteps = [
+  env: [BUILD_NUMBER: '12'],
+  sshUserPrivateKey: { Map a -> "ssh:${a.credentialsId}" },
+  string: { Map a -> "secret:${a.variable}=${a.credentialsId}" },
+  withCredentials: { List b, Closure body -> bound << "creds ${b.join(',')}"; body() },
+  withEnv: { List vars, Closure body -> bound << "env ${vars.join(' ')}"; body() },
+]
+def prod = load('productionPipeline', prodSteps)
+def state = [version: 'v1.2.0', commit: 'abc', builtAt: 't', release: true]
+prod.onServer([site: 'app.example.com', server: true, serverUser: 'ubuntu', secrets: [:]], state) { bound << 'body' }
+check 'a server gets its SSH key and address', bound[0] == 'creds ssh:server' &&
+  bound[1].contains('SERVER=ubuntu@app.example.com') && bound[1].contains('SITE=app.example.com') && bound[2] == 'body'
+bound.clear()
+prod.onServer([site: 'app.example.com', server: false, serverUser: 'ubuntu', secrets: [VERCEL_TOKEN: 'vercel', DB: 'atrium-database']], state) { bound << 'body' }
+check 'no server: no SSH key, only the secrets asked for', bound[0] == 'creds secret:VERCEL_TOKEN=vercel,secret:DB=atrium-database' &&
+  !bound[1].contains('SERVER=') && bound[1].contains('VERSION=v1.2.0') && bound[1].contains('RELEASE_BUILD=12')
+bound.clear()
+prod.onServer([site: 's', server: true, serverUser: 'u', secrets: null], [version: 'v1.0.0', commit: 'c', builtAt: 't', release: false]) { bound << 'body' }
+check 'putting a version back has no release build', bound[1].contains('RELEASE_BUILD=') && !bound[1].contains('RELEASE_BUILD=12')
+
 // jobs.groovy makes two jobs per project, from projects.txt
 def made = []
 def dsl = new GroovyShell(loader, new Binding([

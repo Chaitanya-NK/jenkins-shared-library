@@ -66,6 +66,18 @@ credentials:
               username: ubuntu
               privateKeySource:
                 directEntry: { privateKey: "${DEPLOY_KEY}" }
+          # Atrium runs on Vercel and its database on Neon: Production deploys with the token
+          # and migrates with the database owner's connection string (see atrium's Jenkinsfile).
+          - string:
+              id: vercel
+              scope: GLOBAL
+              description: "Vercel token: deploys Atrium, and rolls it back"
+              secret: "${ATRIUM_VERCEL_TOKEN}"
+          - string:
+              id: atrium-database
+              scope: GLOBAL
+              description: "Atrium's production database, as its owner: runs migrations"
+              secret: "${ATRIUM_DATABASE_URL}"
 
 # jobs.groovy reads projects.txt from the controller's disk. Only this file defines jobs, and
 # only whoever can change this repository can change it.

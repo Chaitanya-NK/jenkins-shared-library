@@ -18,11 +18,11 @@ with open("jenkins/jenkins.yaml") as f:
 for key in ("jenkins", "credentials", "unclassified", "jobs"):
     assert key in config, f"jenkins.yaml has no {key}"
 ids = [next(iter(c.values()))["id"] for c in config["credentials"]["system"]["domainCredentials"][0]["credentials"]]
-assert ids == ["agent", "github", "server"], ids
+assert ids == ["agent", "github", "server", "vercel", "atrium-database"], ids
 print("jenkins.yaml: ok")
 PY
 if docker compose version >/dev/null 2>&1; then
-  JENKINS_PASSWORD=x JENKINS_AGENT_KEY=x CI_GITHUB_USER=x CI_GITHUB_TOKEN=x DEPLOY_KEY=x JENKINS_AGENT_PUBLIC_KEY=x \
+  JENKINS_PASSWORD=x JENKINS_AGENT_KEY=x CI_GITHUB_USER=x CI_GITHUB_TOKEN=x DEPLOY_KEY=x ATRIUM_VERCEL_TOKEN=x ATRIUM_DATABASE_URL=x JENKINS_AGENT_PUBLIC_KEY=x \
     docker compose -f jenkins/compose.yaml config --quiet
   echo "compose.yaml: ok"
 fi
