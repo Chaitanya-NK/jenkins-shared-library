@@ -134,21 +134,61 @@ def dsl = new GroovyShell(loader, new Binding([
 ]))
 def projectsFile = File.createTempFile('projects', '.txt')
 projectsFile.text = '''# comment
-tracklane   Chaitanya-NK/tracklane   Tracklane
+tracklane   Chaitanya-NK/tracklane   tracklane.example.com   Tracklane
 
-other   Someone/other-repo   Other Thing With Spaces
+other   Someone/other-repo   other.example.com   Other Thing With Spaces
 '''
 def jobs = dsl.parse(new File(root, 'jenkins/jobs.groovy').text.replace(
   "System.getenv('PROJECTS_FILE')", "'${projectsFile.path}'"))
 jobs.run()
-check 'jobs for every project', made == [
+check 'jobs for every project, and one smoke tests job', made == [
   'folder tracklane', 'ci tracklane/ci', 'production tracklane/production',
   'folder other', 'ci other/ci', 'production other/production',
+  'production smoke-tests',
 ]
 made.clear()
 projectsFile.text = new File(root, 'jenkins/projects.txt').text
 jobs.run()
 check 'projects.txt parses', made.count { it.startsWith('folder ') } >= 1
+
+// smokePipeline runs only the ticked projects
+def smoke = load('smokePipeline', [:])
+def all = [[folder: 'atrium', title: 'Atrium'], [folder: 'tracklane', title: 'Tracklane'], [folder: 'other', title: 'Other']]
+check 'smoke tests: only ticked projects', smoke.picked(all, [atrium: true, tracklane: false, other: true])*.folder == ['atrium', 'other']
+check 'smoke tests: none ticked is none', smoke.picked(all, [atrium: false]).isEmpty()
+check 'smoke tests: says what ran', smoke.titles(smoke.picked(all, [tracklane: true, other: true])) == 'Tracklane, Other'
+
+// The smoke tests job's script names every project with its site
+def smokeJob = []
+def smokeDsl = new GroovyShell(loader, new Binding([
+  folder: { String name, Closure c -> },
+  multibranchPipelineJob: { String name, Closure c -> },
+  pipelineJob: { String name, Closure c ->
+    if (name != 'smoke-tests') return
+    def spec = [params: [], script: null]
+    def withDsl = { Map methods, Closure body ->
+      body.delegate = new Expando(methods)
+      body.resolveStrategy = Closure.DELEGATE_FIRST
+      body()
+    }
+    withDsl([
+      displayName: { String n -> }, description: { String d -> },
+      parameters: { Closure pc -> withDsl([booleanParam: { String n, boolean v, String d -> spec.params << n }], pc) },
+      definition: { Closure dc ->
+        withDsl([cps: { Closure cc -> withDsl([script: { String t -> spec.script = t }, sandbox: { boolean b -> }], cc) }], dc)
+      },
+    ], c)
+    smokeJob << spec
+  },
+]))
+projectsFile.text = '''tracklane   Chaitanya-NK/tracklane   tracklane.example.com   Tracklane
+other   Someone/other-repo   other.example.com   Other Thing With Spaces
+'''
+smokeDsl.parse(new File(root, 'jenkins/jobs.groovy').text.replace(
+  "System.getenv('PROJECTS_FILE')", "'${projectsFile.path}'")).run()
+check 'smoke tests job: a box per project', smokeJob[0]?.params == ['tracklane', 'other']
+check 'smoke tests job: its script names the sites', smokeJob[0]?.script?.contains("site: 'other.example.com'") &&
+  smokeJob[0]?.script?.contains("title: 'Other Thing With Spaces'") && smokeJob[0]?.script?.startsWith("@Library('pipelines') _")
 
 // Every vars/ file and jobs.groovy compile
 new File(root, 'vars').listFiles().findAll { it.name.endsWith('.groovy') }.sort().each { f ->

@@ -1,11 +1,13 @@
 // Two jobs for each project in projects.txt, in a folder of its own. Both run the
-// Jenkinsfile at the root of the project's repository, which loads this library.
+// Jenkinsfile at the root of the project's repository, which loads this library. And one
+// top-level Smoke tests job, with a box for each project.
 def projects = new File(System.getenv('PROJECTS_FILE') ?: '/usr/share/jenkins/config/projects.txt').readLines()
   .collect { it.trim() }
   .findAll { it && !it.startsWith('#') }
   .collect { line ->
-    def (folderName, repository, title) = line.split(/\s+/, 3) as List
-    [folder: folderName, owner: repository.tokenize('/')[0], repo: repository.tokenize('/')[1], title: title ?: folderName]
+    def (folderName, repository, site, title) = line.split(/\s+/, 4) as List
+    [folder: folderName, owner: repository.tokenize('/')[0], repo: repository.tokenize('/')[1],
+     site: site, title: title ?: folderName]
   }
 
 projects.each { p ->
@@ -74,6 +76,31 @@ projects.each { p ->
         scriptPath('Jenkinsfile')
         lightweight(true)
       }
+    }
+  }
+}
+
+// Smoke tests alone: tick projects, and their live sites are tested side by side against
+// their latest releases. Nothing is built or deployed.
+def smokeList = projects.collect { p ->
+  "  [folder: ${p.folder.inspect()}, repo: ${(p.owner + '/' + p.repo).inspect()}, site: ${p.site.inspect()}, title: ${p.title.inspect()}],"
+}.join('\n')
+pipelineJob('smoke-tests') {
+  displayName('Smoke tests')
+  description('Tests the live sites you tick, at the same time, against their latest releases. Builds and deploys nothing.')
+  parameters {
+    projects.each { p ->
+      booleanParam(p.folder, true, "${p.title}: https://${p.site}")
+    }
+  }
+  definition {
+    cps {
+      script("""@Library('pipelines') _
+smokePipeline(projects: [
+${smokeList}
+])
+""")
+      sandbox(true)
     }
   }
 }

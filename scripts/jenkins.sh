@@ -116,7 +116,7 @@ jenkins_ready() {
   return 1
 }
 
-# Folders in projects.txt that Jenkins doesn't show. Jenkins makes a new project's jobs while it
+# Folders in projects.txt (and the Smoke tests job) that Jenkins doesn't show. Jenkins makes a new project's jobs while it
 # is still starting, and then loads the jobs it found on disk before they existed, so the new
 # ones are on disk but missing until the next start.
 missing_projects() {
@@ -127,6 +127,9 @@ missing_projects() {
       curl --config - --silent --output /dev/null --write-out '%{http_code}' "$url/job/$folder/api/json")"
     [ "$code" = 200 ] || echo "$folder"
   done <jenkins/projects.txt
+  code="$(printf 'user = "admin:%s"\n' "$JENKINS_PASSWORD" |
+    curl --config - --silent --output /dev/null --write-out '%{http_code}' "$url/job/smoke-tests/api/json")"
+  [ "$code" = 200 ] || echo smoke-tests
 }
 
 case "${1:-}" in

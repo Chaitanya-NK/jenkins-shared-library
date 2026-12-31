@@ -1,8 +1,9 @@
 # The projects that this Jenkins builds. Each gets a folder with two jobs: CI (every commit,
 # every branch) and Production (deploys when you start it). Both run the Jenkinsfile at the
-# root of the repository. After a change here: make up.
+# root of the repository. The top-level Smoke tests job has a box for each, and tests its site.
+# After a change here: make up.
 #
-# folder               GitHub repository                    Shown as
-tracklane              Chaitanya-NK/tracklane               Tracklane
-migration-rehearsal    Chaitanya-NK/migration-rehearsal     Migration Rehearsal
-atrium                 Chaitanya-NK/atrium                  Atrium
+# folder               GitHub repository                    Live site                       Shown as
+tracklane              Chaitanya-NK/tracklane               tracklane.chaitanya-nk.com      Tracklane
+migration-rehearsal    Chaitanya-NK/migration-rehearsal     rehearsal.chaitanya-nk.com      Migration Rehearsal
+atrium                 Chaitanya-NK/atrium                  atrium.chaitanya-nk.com         Atrium

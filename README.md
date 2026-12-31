@@ -22,9 +22,22 @@ Each project gets two jobs:
 | **CI**         | Every commit on every branch | All checks; GitHub shows the result next to the commit                            |
 | **Production** | When you start it            | All checks on `main`, the images, **your approval**, the deployment, a smoke test, a GitHub Release |
 
+And one job at the top, **Smoke tests**: tick projects and their live sites are tested at the
+same time, without building or deploying anything (see [Smoke tests](#smoke-tests)).
+
 Production's stages: **Choose the version → Check and build → Approve → Publish → Deploy →
 Smoke test → Release**. If the new version doesn't start, or fails its smoke test, the version
 before comes back and the run fails; there is no GitHub Release for it.
+
+## Smoke tests
+
+**Smoke tests** (at the top of Jenkins) → **Build with Parameters**: a box for each project,
+all ticked. For each ticked one, side by side, it checks out the latest release (the newest
+`vX.Y.Z` tag) and runs that version's `scripts/smoke.sh "$SITE" "$VERSION"` against the live
+site, with `COMMIT` set to the tag's commit. So it passes only if the site is up, works, and runs
+exactly the latest release: a site still on an older version after a rollback fails on purpose.
+Results are in the Tests tab, one suite per site. One project failing doesn't stop the others.
+It never builds, deploys or rolls back anything, so it's safe to run any time.
 
 ## Releases
 
@@ -107,10 +120,11 @@ project's Terraform `ssh_keys`.
 
 ## Add a project
 
-1. Add a line to `jenkins/projects.txt`:
+1. Add a line to `jenkins/projects.txt`: folder, repository, live site, and the name to show.
+   The site gives the project its box in **Smoke tests**:
 
    ```text
-   my-app    Chaitanya-NK/my-app    My App
+   my-app    Chaitanya-NK/my-app    my-app.chaitanya-nk.com    My App
    ```
 
 2. Put a `Jenkinsfile` at the root of that repository:
