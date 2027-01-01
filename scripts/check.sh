@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "== Shell scripts"
-shellcheck --external-sources --source-path=SCRIPTDIR scripts/*.sh
+shellcheck --external-sources --source-path=SCRIPTDIR scripts/*.sh resources/*.sh
 
 echo "== Library and jobs"
 groovy test/run.groovy

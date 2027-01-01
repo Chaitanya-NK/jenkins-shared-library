@@ -1,6 +1,6 @@
 // Two jobs for each project in projects.txt, in a folder of its own. Both run the
-// Jenkinsfile at the root of the project's repository, which loads this library. And two
-// top-level jobs, Smoke tests and Security sweep, with a box for each project.
+// Jenkinsfile at the root of the project's repository, which loads this library. And at the
+// top: Smoke tests and Security sweep, with a box for each project, and Housekeeping.
 def projects = new File(System.getenv('PROJECTS_FILE') ?: '/usr/share/jenkins/config/projects.txt').readLines()
   .collect { it.trim() }
   .findAll { it && !it.startsWith('#') }
@@ -111,3 +111,20 @@ ${projectList}
 
 projectsJob('smoke-tests', 'Smoke tests', 'Tests the live sites you tick, at the same time, against their latest releases. Builds and deploys nothing.', 'smokePipeline')
 projectsJob('security-sweep', 'Security sweep', 'Checks the projects you tick, at the same time: secrets in the whole history, known problems in the live dependencies and the released images. Builds and deploys nothing.', 'securityPipeline')
+
+// Frees disk on the build agent: old workspaces, temporary files, Docker and pnpm leftovers.
+pipelineJob('housekeeping') {
+  displayName('Housekeeping')
+  description('Frees disk on the build agent: workspaces unused for 14 days, leftover temporary files, old Docker images and build cache, unused pnpm packages. Everything comes back by itself when a build needs it.')
+  parameters {
+    booleanParam('DRY_RUN', false, 'Only show what it would remove')
+  }
+  definition {
+    cps {
+      script("""@Library('pipelines') _
+housekeepingPipeline()
+""")
+      sandbox(true)
+    }
+  }
+}

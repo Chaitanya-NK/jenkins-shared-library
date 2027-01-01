@@ -141,10 +141,10 @@ other   Someone/other-repo   other.example.com   Other Thing With Spaces
 def jobs = dsl.parse(new File(root, 'jenkins/jobs.groovy').text.replace(
   "System.getenv('PROJECTS_FILE')", "'${projectsFile.path}'"))
 jobs.run()
-check 'jobs for every project, and the smoke tests and security sweep jobs', made == [
+check 'jobs for every project, and the smoke tests, security sweep and housekeeping jobs', made == [
   'folder tracklane', 'ci tracklane/ci', 'production tracklane/production',
   'folder other', 'ci other/ci', 'production other/production',
-  'production smoke-tests', 'production security-sweep',
+  'production smoke-tests', 'production security-sweep', 'production housekeeping',
 ]
 made.clear()
 projectsFile.text = new File(root, 'jenkins/projects.txt').text
@@ -164,8 +164,8 @@ def smokeDsl = new GroovyShell(loader, new Binding([
   folder: { String name, Closure c -> },
   multibranchPipelineJob: { String name, Closure c -> },
   pipelineJob: { String name, Closure c ->
-    if (!(name in ['smoke-tests', 'security-sweep'])) return
-    def spec = [name: name, params: [], script: null]
+    if (!(name in ['smoke-tests', 'security-sweep', 'housekeeping'])) return
+    def spec = [name: name, params: [], defaults: [], script: null]
     def withDsl = { Map methods, Closure body ->
       body.delegate = new Expando(methods)
       body.resolveStrategy = Closure.DELEGATE_FIRST
@@ -173,7 +173,7 @@ def smokeDsl = new GroovyShell(loader, new Binding([
     }
     withDsl([
       displayName: { String n -> }, description: { String d -> },
-      parameters: { Closure pc -> withDsl([booleanParam: { String n, boolean v, String d -> spec.params << n }], pc) },
+      parameters: { Closure pc -> withDsl([booleanParam: { String n, boolean v, String d -> spec.params << n; spec.defaults << v }], pc) },
       definition: { Closure dc ->
         withDsl([cps: { Closure cc -> withDsl([script: { String t -> spec.script = t }, sandbox: { boolean b -> }], cc) }], dc)
       },
@@ -194,6 +194,16 @@ def sweepJob = smokeJob.find { it.name == 'security-sweep' }
 check 'security sweep job: a box per project', sweepJob?.params == ['tracklane', 'other']
 check 'security sweep job: runs securityPipeline with the projects', sweepJob?.script?.contains('securityPipeline(projects: [') &&
   sweepJob?.script?.contains("repo: 'Someone/other-repo'")
+
+def houseJob = smokeJob.find { it.name == 'housekeeping' }
+check 'housekeeping job: one dry run box, not ticked', houseJob?.params == ['DRY_RUN'] && houseJob?.defaults == [false]
+check 'housekeeping job: runs housekeepingPipeline', houseJob?.script?.contains('housekeepingPipeline()')
+
+// housekeepingPipeline: only a ticked box, or no box yet, means a dry run
+def house = load('housekeepingPipeline', [:])
+check 'housekeeping: box not ticked cleans', !house.dryRun([DRY_RUN: false])
+check 'housekeeping: box ticked only looks', house.dryRun([DRY_RUN: true]) && house.dryRun([DRY_RUN: 'true'])
+check 'housekeeping: no box yet only looks', house.dryRun([:])
 
 // securityPipeline sums up what it found, one line per project
 def sweep = load('securityPipeline', [:])

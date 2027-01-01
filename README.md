@@ -25,6 +25,7 @@ Each project gets two jobs:
 And two jobs at the top, where you tick projects and they run side by side, without building or
 deploying anything: **Smoke tests** tests their live sites (see [Smoke tests](#smoke-tests)), and
 **Security sweep** looks for secrets and known vulnerabilities (see [Security sweep](#security-sweep)).
+A third, **Housekeeping**, frees disk on the build agent (see [Housekeeping](#housekeeping)).
 
 Production's stages: **Choose the version → Check and build → Approve → Publish → Deploy →
 Smoke test → Release**. If the new version doesn't start, or fails its smoke test, the version
@@ -58,6 +59,26 @@ sums up, one line per project, such as *Tracklane v0.3.0: Secrets passed, Depend
 Images passed*. A failing check doesn't stop the checks after it or the other projects. New
 vulnerabilities are found in code that hasn't changed, so run it now and then between releases.
 A failure means a release with the fix, the usual way.
+
+## Housekeeping
+
+**Housekeeping** (at the top of Jenkins) → **Build with Parameters** → **Build**. It frees disk
+on the build agent ([`resources/housekeeping.sh`](resources/housekeeping.sh)):
+
+| What                | Removed when                                                          |
+| ------------------- | --------------------------------------------------------------------- |
+| Job workspaces      | unused for 14 days: deleted branches, old jobs (never its own)        |
+| `/ci/tmp`           | older than a day: left by builds that were stopped                   |
+| The builds' Docker  | stopped containers, images no container uses older than 7 days, build cache unused for 7 days, unused networks and anonymous volumes |
+| The pnpm store      | packages no project uses any more                                     |
+
+Everything comes back by itself when a build needs it, only slower once. Tick **DRY_RUN** to see
+what it would remove without removing anything. The run's description says how much it freed.
+It runs only when you start it. Build history needs no cleaning: every job keeps only its last
+20 to 50 runs.
+
+On WSL, disk freed inside Linux stays taken on Windows until the virtual disk is compacted:
+`wsl --manage <distro> --set-sparse true` once, or `wsl --shutdown` and compact the `.vhdx`.
 
 ## Releases
 

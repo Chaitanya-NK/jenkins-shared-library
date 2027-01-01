@@ -44,7 +44,7 @@ def call(Map config) {
               parallel branches
             } finally {
               def lines = summary(results)
-              currentBuild.description = lines.join('\n') // Jenkins shows plain text: a new line breaks it
+              currentBuild.description = lines.join(' · ') // plain text, and Jenkins folds new lines into spaces
               echo "What the sweep found:\n${lines.join('\n')}"
             }
           }
