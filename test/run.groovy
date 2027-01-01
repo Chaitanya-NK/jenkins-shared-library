@@ -141,10 +141,10 @@ other   Someone/other-repo   other.example.com   Other Thing With Spaces
 def jobs = dsl.parse(new File(root, 'jenkins/jobs.groovy').text.replace(
   "System.getenv('PROJECTS_FILE')", "'${projectsFile.path}'"))
 jobs.run()
-check 'jobs for every project, and one smoke tests job', made == [
+check 'jobs for every project, and the smoke tests and security sweep jobs', made == [
   'folder tracklane', 'ci tracklane/ci', 'production tracklane/production',
   'folder other', 'ci other/ci', 'production other/production',
-  'production smoke-tests',
+  'production smoke-tests', 'production security-sweep',
 ]
 made.clear()
 projectsFile.text = new File(root, 'jenkins/projects.txt').text
@@ -158,14 +158,14 @@ check 'smoke tests: only ticked projects', smoke.picked(all, [atrium: true, trac
 check 'smoke tests: none ticked is none', smoke.picked(all, [atrium: false]).isEmpty()
 check 'smoke tests: says what ran', smoke.titles(smoke.picked(all, [tracklane: true, other: true])) == 'Tracklane, Other'
 
-// The smoke tests job's script names every project with its site
+// The smoke tests and security sweep jobs: a box per project, and a script that names them
 def smokeJob = []
 def smokeDsl = new GroovyShell(loader, new Binding([
   folder: { String name, Closure c -> },
   multibranchPipelineJob: { String name, Closure c -> },
   pipelineJob: { String name, Closure c ->
-    if (name != 'smoke-tests') return
-    def spec = [params: [], script: null]
+    if (!(name in ['smoke-tests', 'security-sweep'])) return
+    def spec = [name: name, params: [], script: null]
     def withDsl = { Map methods, Closure body ->
       body.delegate = new Expando(methods)
       body.resolveStrategy = Closure.DELEGATE_FIRST
@@ -188,7 +188,27 @@ smokeDsl.parse(new File(root, 'jenkins/jobs.groovy').text.replace(
   "System.getenv('PROJECTS_FILE')", "'${projectsFile.path}'")).run()
 check 'smoke tests job: a box per project', smokeJob[0]?.params == ['tracklane', 'other']
 check 'smoke tests job: its script names the sites', smokeJob[0]?.script?.contains("site: 'other.example.com'") &&
-  smokeJob[0]?.script?.contains("title: 'Other Thing With Spaces'") && smokeJob[0]?.script?.startsWith("@Library('pipelines') _")
+  smokeJob[0]?.script?.contains("title: 'Other Thing With Spaces'") && smokeJob[0]?.script?.startsWith("@Library('pipelines') _") &&
+  smokeJob[0]?.script?.contains('smokePipeline(projects: [')
+def sweepJob = smokeJob.find { it.name == 'security-sweep' }
+check 'security sweep job: a box per project', sweepJob?.params == ['tracklane', 'other']
+check 'security sweep job: runs securityPipeline with the projects', sweepJob?.script?.contains('securityPipeline(projects: [') &&
+  sweepJob?.script?.contains("repo: 'Someone/other-repo'")
+
+// securityPipeline sums up what it found, one line per project
+def sweep = load('securityPipeline', [:])
+def found = [
+  Tracklane: [version: 'v0.3.0', Secrets: 'passed', Dependencies: 'failed', Images: 'passed'],
+  Atrium: [version: 'v0.2.0', Secrets: 'passed', Dependencies: 'passed', Images: 'none to scan'],
+  New: [version: 'no release', Secrets: 'passed'],
+  Stuck: [:],
+]
+check 'security sweep: a line per project', sweep.summary(found) == [
+  'Tracklane v0.3.0: Secrets passed, Dependencies failed, Images passed',
+  'Atrium v0.2.0: Secrets passed, Dependencies passed, Images none to scan',
+  'New no release: Secrets passed',
+  'Stuck: did not start',
+]
 
 // Every vars/ file and jobs.groovy compile
 new File(root, 'vars').listFiles().findAll { it.name.endsWith('.groovy') }.sort().each { f ->

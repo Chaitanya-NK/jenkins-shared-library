@@ -22,8 +22,9 @@ Each project gets two jobs:
 | **CI**         | Every commit on every branch | All checks; GitHub shows the result next to the commit                            |
 | **Production** | When you start it            | All checks on `main`, the images, **your approval**, the deployment, a smoke test, a GitHub Release |
 
-And one job at the top, **Smoke tests**: tick projects and their live sites are tested at the
-same time, without building or deploying anything (see [Smoke tests](#smoke-tests)).
+And two jobs at the top, where you tick projects and they run side by side, without building or
+deploying anything: **Smoke tests** tests their live sites (see [Smoke tests](#smoke-tests)), and
+**Security sweep** looks for secrets and known vulnerabilities (see [Security sweep](#security-sweep)).
 
 Production's stages: **Choose the version → Check and build → Approve → Publish → Deploy →
 Smoke test → Release**. If the new version doesn't start, or fails its smoke test, the version
@@ -38,6 +39,24 @@ site, with `COMMIT` set to the tag's commit. So it passes only if the site is up
 exactly the latest release: a site still on an older version after a rollback fails on purpose.
 Results are in the Tests tab, one suite per site. One project failing doesn't stop the others.
 It never builds, deploys or rolls back anything, so it's safe to run any time.
+
+## Security sweep
+
+**Security sweep** (at the top of Jenkins) → **Build with Parameters**: a box for each project,
+all ticked. Each ticked project, side by side, gets three checks, each its own stage:
+
+| Check            | On                                     | Runs                                                        |
+| ---------------- | -------------------------------------- | ----------------------------------------------------------- |
+| **Secrets**      | `main`: the whole history              | `scripts/ci.sh secrets`                                      |
+| **Dependencies** | the latest release: what's live        | `scripts/ci.sh prepare`, then `scripts/ci.sh vulnerabilities` |
+| **Images**       | the latest release's images            | `scripts/ci.sh scan "$VERSION"`, if `ci.sh` has a `scan` command |
+
+They are each project's own commands, so a check fails where that project's CI would. Trivy reads
+the released images from `ghcr.io`, logged in as Production is to publish. The run's description
+sums up, one line per project, such as *Tracklane v0.3.0: Secrets passed, Dependencies failed,
+Images passed*. A failing check doesn't stop the checks after it or the other projects. New
+vulnerabilities are found in code that hasn't changed, so run it now and then between releases.
+A failure means a release with the fix, the usual way.
 
 ## Releases
 
@@ -121,7 +140,7 @@ project's Terraform `ssh_keys`.
 ## Add a project
 
 1. Add a line to `jenkins/projects.txt`: folder, repository, live site, and the name to show.
-   The site gives the project its box in **Smoke tests**:
+   The site gives the project its box in **Smoke tests** and **Security sweep**:
 
    ```text
    my-app    Chaitanya-NK/my-app    my-app.chaitanya-nk.com    My App
@@ -172,6 +191,10 @@ Production calls these by default; each can be changed in the `Jenkinsfile`:
 | `secrets`     | `[:]`                                 | `NAME: 'credential-id'` for each secret-text credential that `migrate`, `deploy`, `smoke` and `rollback` get as `$NAME` |
 | `migrate`     | none                                  | Runs before Deploy, for new versions only (not with `EXISTING`), such as database migrations |
 | `buildTimeoutMinutes` | `120`                         | How long Production's checks and image build may take                    |
+
+**Security sweep** runs `scripts/ci.sh` with `prepare`, `secrets`, `vulnerabilities` and, if the
+script has it, `scan VERSION`, which must find the released image in the registry when it isn't
+on the build agent (Trivy does that by itself).
 
 Commands run with `VERSION` in their environment (`v0.0.0-ci` in CI), and with the build's
 identity: `COMMIT`, `BUILT_AT` and `RELEASE_BUILD` (the Production run's number; empty in CI and

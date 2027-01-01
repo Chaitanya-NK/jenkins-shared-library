@@ -127,9 +127,11 @@ missing_projects() {
       curl --config - --silent --output /dev/null --write-out '%{http_code}' "$url/job/$folder/api/json")"
     [ "$code" = 200 ] || echo "$folder"
   done <jenkins/projects.txt
-  code="$(printf 'user = "admin:%s"\n' "$JENKINS_PASSWORD" |
-    curl --config - --silent --output /dev/null --write-out '%{http_code}' "$url/job/smoke-tests/api/json")"
-  [ "$code" = 200 ] || echo smoke-tests
+  for folder in smoke-tests security-sweep; do
+    code="$(printf 'user = "admin:%s"\n' "$JENKINS_PASSWORD" |
+      curl --config - --silent --output /dev/null --write-out '%{http_code}' "$url/job/$folder/api/json")"
+    [ "$code" = 200 ] || echo "$folder"
+  done
 }
 
 case "${1:-}" in

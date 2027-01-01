@@ -1,6 +1,6 @@
 // Two jobs for each project in projects.txt, in a folder of its own. Both run the
-// Jenkinsfile at the root of the project's repository, which loads this library. And one
-// top-level Smoke tests job, with a box for each project.
+// Jenkinsfile at the root of the project's repository, which loads this library. And two
+// top-level jobs, Smoke tests and Security sweep, with a box for each project.
 def projects = new File(System.getenv('PROJECTS_FILE') ?: '/usr/share/jenkins/config/projects.txt').readLines()
   .collect { it.trim() }
   .findAll { it && !it.startsWith('#') }
@@ -80,27 +80,34 @@ projects.each { p ->
   }
 }
 
-// Smoke tests alone: tick projects, and their live sites are tested side by side against
-// their latest releases. Nothing is built or deployed.
-def smokeList = projects.collect { p ->
+// Two jobs at the top with a box for each project, run side by side for the ticked ones:
+// Smoke tests tests the live sites against their latest releases; Security sweep checks the
+// secrets in the history, the live dependencies and the released images. Neither builds or
+// deploys anything. Both get the list of projects in their script.
+def projectList = projects.collect { p ->
   "  [folder: ${p.folder.inspect()}, repo: ${(p.owner + '/' + p.repo).inspect()}, site: ${p.site.inspect()}, title: ${p.title.inspect()}],"
 }.join('\n')
-pipelineJob('smoke-tests') {
-  displayName('Smoke tests')
-  description('Tests the live sites you tick, at the same time, against their latest releases. Builds and deploys nothing.')
-  parameters {
-    projects.each { p ->
-      booleanParam(p.folder, true, "${p.title}: https://${p.site}")
+def projectsJob = { String jobName, String shownAs, String about, String step ->
+  pipelineJob(jobName) {
+    displayName(shownAs)
+    description(about)
+    parameters {
+      projects.each { p ->
+        booleanParam(p.folder, true, "${p.title}: https://${p.site}")
+      }
     }
-  }
-  definition {
-    cps {
-      script("""@Library('pipelines') _
-smokePipeline(projects: [
-${smokeList}
+    definition {
+      cps {
+        script("""@Library('pipelines') _
+${step}(projects: [
+${projectList}
 ])
 """)
-      sandbox(true)
+        sandbox(true)
+      }
     }
   }
 }
+
+projectsJob('smoke-tests', 'Smoke tests', 'Tests the live sites you tick, at the same time, against their latest releases. Builds and deploys nothing.', 'smokePipeline')
+projectsJob('security-sweep', 'Security sweep', 'Checks the projects you tick, at the same time: secrets in the whole history, known problems in the live dependencies and the released images. Builds and deploys nothing.', 'securityPipeline')
