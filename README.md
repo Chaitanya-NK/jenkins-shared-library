@@ -52,7 +52,8 @@ all ticked. Each ticked project, side by side, gets three checks, each its own s
 | **Images**       | the latest release's images            | `scripts/ci.sh scan "$VERSION"`, if `ci.sh` has a `scan` command |
 
 They are each project's own commands, so a check fails where that project's CI would. Trivy reads
-the released images from `ghcr.io`, logged in as Production is to publish. The run's description
+the released images from `ghcr.io`, logged in as Production is to publish, with a database of its own
+for each project (two scans sharing one at the same time crash). The run's description
 sums up, one line per project, such as *Tracklane v0.3.0: Secrets passed, Dependencies failed,
 Images passed*. A failing check doesn't stop the checks after it or the other projects. New
 vulnerabilities are found in code that hasn't changed, so run it now and then between releases.

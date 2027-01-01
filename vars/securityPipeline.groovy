@@ -44,7 +44,7 @@ def call(Map config) {
               parallel branches
             } finally {
               def lines = summary(results)
-              currentBuild.description = lines.join('<br>')
+              currentBuild.description = lines.join('\n') // Jenkins shows plain text: a new line breaks it
               echo "What the sweep found:\n${lines.join('\n')}"
             }
           }
@@ -84,9 +84,11 @@ def sweepOne(Map project, Map found) {
     }
     check('Images', found) {
       // Trivy finds the image missing from the build agent's Docker and reads it from the
-      // registry, logged in as Production is to publish. The server runs Arm.
+      // registry, logged in as Production is to publish. The server runs Arm. Each project
+      // keeps its own Trivy database: two scans side by side sharing one crash while one
+      // replaces the file the other is reading.
       withCredentials([usernamePassword(credentialsId: 'github', usernameVariable: 'REGISTRY_USER', passwordVariable: 'REGISTRY_TOKEN')]) {
-        withEnv(["VERSION=${version}", 'TRIVY_PLATFORM=linux/arm64']) {
+        withEnv(["VERSION=${version}", 'TRIVY_PLATFORM=linux/arm64', "TRIVY_CACHE_DIR=${env.WORKSPACE}/trivy/${project.folder}"]) {
           sh '''
             export DOCKER_CONFIG="$(mktemp -d)"
             trap 'rm -rf "$DOCKER_CONFIG"' EXIT
