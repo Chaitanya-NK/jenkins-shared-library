@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=../settings.env
 . settings.env
-secrets=(JENKINS_PASSWORD JENKINS_AGENT_KEY CI_GITHUB_USER CI_GITHUB_TOKEN DEPLOY_KEY ATRIUM_VERCEL_TOKEN ATRIUM_DATABASE_URL)
+secrets=(JENKINS_PASSWORD JENKINS_AGENT_KEY CI_GITHUB_USER CI_GITHUB_TOKEN DEPLOY_KEY ATRIUM_VERCEL_TOKEN ATRIUM_DATABASE_URL ATRIUM_NEON_API_KEY)
 if [[ "${1:-}" != with-* ]]; then
   unset "${secrets[@]}" # only the values in AWS count
 fi
@@ -82,6 +82,12 @@ enter_secrets() {
     ATRIUM_DATABASE_URL="$(atrium_database_url)" || return 1
     export ATRIUM_DATABASE_URL
     names+=(ATRIUM_DATABASE_URL)
+  fi
+  read -rsp "Atrium: a Neon API key (project-scoped, for the atrium project): " value
+  echo
+  if [ -n "$value" ]; then
+    export ATRIUM_NEON_API_KEY="$value"
+    names+=(ATRIUM_NEON_API_KEY)
   fi
   if [ "${#names[@]}" -gt 0 ]; then
     scripts/secrets.sh push "$SECRET_ID" "${names[@]}"

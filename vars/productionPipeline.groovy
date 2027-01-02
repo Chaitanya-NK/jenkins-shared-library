@@ -34,6 +34,9 @@
 //                      deploy, smoke and rollback get as the variable NAME
 //   migrate      null  a command run before Deploy, for new versions only (such as database
 //                      migrations); it should be safe to run again
+//   rehearse     null  a job in the project's folder that rehearses the migrations of the commit
+//                      (COMMIT) on a copy of the database, such as 'rehearse': it runs before
+//                      Approve, for new versions only, and if it fails nobody is asked
 def call(Map config) {
   if (!config.site) {
     error 'standardPipeline needs site, such as site: "example.chaitanya-nk.com".'
@@ -52,6 +55,7 @@ def call(Map config) {
     server: true,
     secrets: [:],
     migrate: null,
+    rehearse: null,
   ] + config
   // Filled in by the first stage, read by the others.
   def state = [version: '', commit: '', previous: '', builtAt: '', release: true]
@@ -119,6 +123,22 @@ def call(Map config) {
       }
 
       // No agent waits here, so CI goes on meanwhile.
+      // The job takes the build agent itself, so this stage holds none: with one executor, it
+      // would wait for itself. A failed rehearsal stops the run here.
+      stage('Rehearse migrations') {
+        when {
+          beforeAgent true
+          expression { state.release && settings.rehearse }
+        }
+        steps {
+          script {
+            def rehearsal = build job: settings.rehearse, wait: true, propagate: true,
+              parameters: [string(name: 'COMMIT', value: state.commit)]
+            echo "Rehearsed: ${rehearsal.description ?: ''} (${rehearsal.absoluteUrl})"
+          }
+        }
+      }
+
       stage('Approve') {
         options { timeout(time: 1, unit: 'DAYS') }
         steps {

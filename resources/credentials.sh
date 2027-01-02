@@ -5,6 +5,7 @@
 #                                       the pipelines need, and when it expires
 #   credentials.sh vercel               VERCEL_TOKEN: accepted, and when it expires
 #   credentials.sh database NAME        DATABASE_URL: connects (select current_user; reads no data)
+#   credentials.sh neon PROJECT         NEON_API_KEY: may read the Neon project PROJECT
 #   credentials.sh server REPO SITE     SERVER_KEY (a file): logs in to SITE as SERVER_USER,
 #                                       checked against REPO's deploy/server/known_hosts (read
 #                                       with GITHUB_TOKEN). A repository without one has no
@@ -101,6 +102,13 @@ database() { # name
   fi
 }
 
+neon() { # project id
+  local status
+  status="$(call "$NEON_API_KEY" "https://console.neon.tech/api/v2/projects/$1" --header 'Accept: application/json')"
+  [ "$status" = 200 ] || fail "Neon key: cannot reach project $1 (HTTP $status)"
+  say "Neon key: works on project $(jq -r '.project.name // "?"' "$scratch/body") ($1)"
+}
+
 server() { # repo, site
   local status
   status="$(call "$GITHUB_TOKEN" "https://api.github.com/repos/$1/contents/deploy/server/known_hosts" \
@@ -124,6 +132,7 @@ case "${1:-}" in
   github) github ;;
   vercel) vercel ;;
   database) database "${2:?name the database}" ;;
+  neon) neon "${2:?the Neon project id}" ;;
   server) server "${2:?Owner/repo}" "${3:?site}" ;;
-  *) sed -n '2,13s/^# \{0,1\}//p' "$0" && exit 1 ;;
+  *) sed -n '2,14s/^# \{0,1\}//p' "$0" && exit 1 ;;
 esac

@@ -11,6 +11,10 @@ def projects = new File(System.getenv('PROJECTS_FILE') ?: '/usr/share/jenkins/co
      site: site, title: title ?: folderName]
   }
 
+// Projects whose Production rehearses its migrations on a copy of the production database
+// first, with their Neon project. Their Jenkinsfile sets rehearse: 'rehearse'.
+def rehearsals = [atrium: 'misty-surf-01599179']
+
 projects.each { p ->
   folder(p.folder) {
     displayName(p.title)
@@ -79,6 +83,24 @@ projects.each { p ->
       }
     }
   }
+
+  if (rehearsals[p.folder]) {
+    pipelineJob("${p.folder}/rehearse") {
+      displayName('Rehearse migrations')
+      description("Runs a commit's migrations on a throwaway copy of the production database, then deletes the copy. Production runs it before Approve; run it by hand for main.")
+      parameters {
+        stringParam('COMMIT', '', 'The commit to rehearse. Empty: the newest on main. Production fills it in.')
+      }
+      definition {
+        cps {
+          script("""@Library('pipelines') _
+rehearsePipeline(repo: ${(p.owner + '/' + p.repo).inspect()}, neonProject: ${rehearsals[p.folder].inspect()}, database: ${(p.folder + '-database').inspect()})
+""")
+          sandbox(true)
+        }
+      }
+    }
+  }
 }
 
 // Two jobs at the top with a box for each project, run side by side for the ticked ones:
@@ -140,11 +162,12 @@ pipelineJob('credential-check') {
     booleanParam('vercel', true, 'Vercel token (Atrium): accepted, expiry')
     booleanParam('atrium-database', true, "Atrium's production database: connects")
     booleanParam('server', true, "Server SSH key: logs in to each project's server")
+    booleanParam('neon', true, "Neon API key: reaches each rehearsed project's Neon project")
   }
   definition {
     cps {
       script("""@Library('pipelines') _
-credentialPipeline(projects: [
+credentialPipeline(neon: ${rehearsals.inspect()}, projects: [
 ${projectList}
 ])
 """)

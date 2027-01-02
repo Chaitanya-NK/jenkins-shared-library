@@ -19,6 +19,7 @@ services:
       DEPLOY_KEY: "${DEPLOY_KEY:?run make secrets}"
       ATRIUM_VERCEL_TOKEN: "${ATRIUM_VERCEL_TOKEN:?run make secrets}"
       ATRIUM_DATABASE_URL: "${ATRIUM_DATABASE_URL:?run make secrets}"
+      ATRIUM_NEON_API_KEY: "${ATRIUM_NEON_API_KEY:?run make secrets}"
     volumes: ["home:/var/jenkins_home"]
     depends_on: [agent]
 

@@ -93,10 +93,29 @@ checks each ticked one, without printing it:
 | `vercel`          | Vercel accepts it, and when it expires                                         |
 | `atrium-database` | It connects to Atrium's database (`select current_user`; it reads no data)     |
 | `server`          | It logs in to each project's server that has `deploy/server/known_hosts`, checking the server against that file |
+| `neon`            | It may read the Neon project of each project that rehearses its migrations     |
 
 A credential that doesn't work fails its stage; one that expires within 14 days makes the run
 yellow, so you hear about it before a deploy fails halfway. The run's description has a line for
 each. It changes nothing. To replace a credential: `make secrets`, then `make up`.
+
+## Rehearse migrations
+
+A project whose database is on Neon can rehearse a version's migrations on a copy of the
+production database before they run for real. Atrium does. `jenkins/jobs.groovy` lists such
+projects with their Neon project, and gives each a **Rehearse migrations** job in its folder:
+
+1. Production runs it after **Check and build**, before **Approve**, with the commit it is about
+   to release (`COMMIT`). If it fails, nobody is asked to approve and nothing changes. Putting an
+   older version back (`EXISTING`) skips it, as it skips **Migrate**.
+2. The job checks out that commit and runs its `scripts/rehearse.sh`, with `NEON_API_KEY` (the
+   credential `neon`), `NEON_PROJECT_ID`, `DATABASE_URL` (the project's `<folder>-database`
+   credential; the copy has the same roles), `REHEARSAL_NAME` and `SUMMARY` (a file for one line
+   about the result, which becomes the run's description).
+3. The script makes the copy (a Neon branch that expires by itself), migrates it, and deletes it.
+
+Run it by hand any time: it rehearses the newest commit on `main`. The Production stage holds no
+build agent while it waits, so with one executor the two don't wait for each other.
 
 ## Releases
 
@@ -230,6 +249,7 @@ Production calls these by default; each can be changed in the `Jenkinsfile`:
 | `server`      | `true`                                | `false` for a site without a server of its own, such as Vercel: no `serverReady` check, no SSH key, no `SERVER` |
 | `secrets`     | `[:]`                                 | `NAME: 'credential-id'` for each secret-text credential that `migrate`, `deploy`, `smoke` and `rollback` get as `$NAME` |
 | `migrate`     | none                                  | Runs before Deploy, for new versions only (not with `EXISTING`), such as database migrations |
+| `rehearse`    | none                                  | A job in the project's folder that rehearses the migrations first, such as `'rehearse'` (see [Rehearse migrations](#rehearse-migrations)) |
 | `buildTimeoutMinutes` | `120`                         | How long Production's checks and image build may take                    |
 
 **Security sweep** runs `scripts/ci.sh` with `prepare`, `secrets`, `vulnerabilities` and, if the
@@ -250,6 +270,7 @@ pushes the tag.
 | `server` | Jenkins' SSH key for the production servers (public half: `make key`)    |
 | `vercel` | Atrium: a Vercel token, to deploy and roll back                          |
 | `atrium-database` | Atrium: its production database's owner connection string, for migrations |
+| `neon`   | Atrium: a Neon API key for its project only, to make and delete the copies migrations are rehearsed on |
 
 All projects share one deploy key. Jenkins holds every project's key anyway, so separate keys
 wouldn't make the machine safer. One key keeps setup to one line per server.

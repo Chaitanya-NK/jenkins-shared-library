@@ -78,6 +78,12 @@ credentials:
               scope: GLOBAL
               description: "Atrium's production database, as its owner: runs migrations"
               secret: "${ATRIUM_DATABASE_URL}"
+          # Copies Atrium's production database to rehearse migrations (a project-scoped key).
+          - string:
+              id: neon
+              scope: GLOBAL
+              description: "Neon API key for Atrium's project: makes and deletes the copies that migrations are rehearsed on"
+              secret: "${ATRIUM_NEON_API_KEY}"
 
 # jobs.groovy reads projects.txt from the controller's disk. Only this file defines jobs, and
 # only whoever can change this repository can change it.

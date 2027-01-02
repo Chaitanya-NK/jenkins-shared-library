@@ -147,6 +147,13 @@ check 'jobs for every project, and the jobs at the top', made == [
   'production smoke-tests', 'production security-sweep', 'production housekeeping', 'production credential-check',
 ]
 made.clear()
+projectsFile.text = 'atrium   Chaitanya-NK/atrium   atrium.example.com   Atrium\n'
+jobs.run()
+check 'a project that rehearses its migrations gets a rehearse job', made == [
+  'folder atrium', 'ci atrium/ci', 'production atrium/production', 'production atrium/rehearse',
+  'production smoke-tests', 'production security-sweep', 'production housekeeping', 'production credential-check',
+]
+made.clear()
 projectsFile.text = new File(root, 'jenkins/projects.txt').text
 jobs.run()
 check 'projects.txt parses', made.count { it.startsWith('folder ') } >= 1
@@ -164,7 +171,7 @@ def smokeDsl = new GroovyShell(loader, new Binding([
   folder: { String name, Closure c -> },
   multibranchPipelineJob: { String name, Closure c -> },
   pipelineJob: { String name, Closure c ->
-    if (!(name in ['smoke-tests', 'security-sweep', 'housekeeping', 'credential-check'])) return
+    if (!(name in ['smoke-tests', 'security-sweep', 'housekeeping', 'credential-check', 'atrium/rehearse'])) return
     def spec = [name: name, params: [], defaults: [], script: null]
     def withDsl = { Map methods, Closure body ->
       body.delegate = new Expando(methods)
@@ -173,7 +180,8 @@ def smokeDsl = new GroovyShell(loader, new Binding([
     }
     withDsl([
       displayName: { String n -> }, description: { String d -> },
-      parameters: { Closure pc -> withDsl([booleanParam: { String n, boolean v, String d -> spec.params << n; spec.defaults << v }], pc) },
+      parameters: { Closure pc -> withDsl([booleanParam: { String n, boolean v, String d -> spec.params << n; spec.defaults << v },
+        stringParam: { String n, String v, String d -> spec.params << n; spec.defaults << v }], pc) },
       definition: { Closure dc ->
         withDsl([cps: { Closure cc -> withDsl([script: { String t -> spec.script = t }, sandbox: { boolean b -> }], cc) }], dc)
       },
@@ -183,15 +191,17 @@ def smokeDsl = new GroovyShell(loader, new Binding([
 ]))
 projectsFile.text = '''tracklane   Chaitanya-NK/tracklane   tracklane.example.com   Tracklane
 other   Someone/other-repo   other.example.com   Other Thing With Spaces
+atrium   Chaitanya-NK/atrium   atrium.example.com   Atrium
 '''
 smokeDsl.parse(new File(root, 'jenkins/jobs.groovy').text.replace(
   "System.getenv('PROJECTS_FILE')", "'${projectsFile.path}'")).run()
-check 'smoke tests job: a box per project', smokeJob[0]?.params == ['tracklane', 'other']
-check 'smoke tests job: its script names the sites', smokeJob[0]?.script?.contains("site: 'other.example.com'") &&
-  smokeJob[0]?.script?.contains("title: 'Other Thing With Spaces'") && smokeJob[0]?.script?.startsWith("@Library('pipelines') _") &&
-  smokeJob[0]?.script?.contains('smokePipeline(projects: [')
+def smokeSpec = smokeJob.find { it.name == 'smoke-tests' }
+check 'smoke tests job: a box per project', smokeSpec?.params == ['tracklane', 'other', 'atrium']
+check 'smoke tests job: its script names the sites', smokeSpec?.script?.contains("site: 'other.example.com'") &&
+  smokeSpec?.script?.contains("title: 'Other Thing With Spaces'") && smokeSpec?.script?.startsWith("@Library('pipelines') _") &&
+  smokeSpec?.script?.contains('smokePipeline(projects: [')
 def sweepJob = smokeJob.find { it.name == 'security-sweep' }
-check 'security sweep job: a box per project', sweepJob?.params == ['tracklane', 'other']
+check 'security sweep job: a box per project', sweepJob?.params == ['tracklane', 'other', 'atrium']
 check 'security sweep job: runs securityPipeline with the projects', sweepJob?.script?.contains('securityPipeline(projects: [') &&
   sweepJob?.script?.contains("repo: 'Someone/other-repo'")
 
@@ -203,8 +213,17 @@ def credJob = smokeJob.find { it.name == 'credential-check' }
 def cred = load('credentialPipeline', [:])
 check 'credential check job: a box per credential, all ticked, as the pipeline knows them',
   credJob?.params == cred.boxes().keySet() as List && credJob?.defaults?.every { it }
-check 'credential check job: runs credentialPipeline with the projects', credJob?.script?.contains('credentialPipeline(projects: [') &&
+check 'credential check job: runs credentialPipeline with the projects', credJob?.script?.contains('projects: [') &&
   credJob?.script?.contains("site: 'other.example.com'")
+
+check 'credential check job: knows the Neon project of each project that rehearses', credJob?.script?.contains("credentialPipeline(neon: ['atrium':'misty-surf-01599179']")
+def rehearseJob = smokeJob.find { it.name == 'atrium/rehearse' }
+check 'rehearse job: a COMMIT box, empty for main', rehearseJob?.params == ['COMMIT'] && rehearseJob?.defaults == ['']
+check 'rehearse job: its Neon project and database credential', rehearseJob?.script?.contains(
+  "rehearsePipeline(repo: 'Chaitanya-NK/atrium', neonProject: 'misty-surf-01599179', database: 'atrium-database')")
+def rehearse = load('rehearsePipeline', [:])
+check 'rehearse: takes a commit, nothing else', rehearse.validCommit('3f2a1c4') && rehearse.validCommit('a' * 40) &&
+  !rehearse.validCommit('main') && !rehearse.validCommit("3f2a1c4; rm -rf /") && !rehearse.validCommit('3F2A1C4')
 
 // credentialPipeline: the ticked boxes, and one line for the description
 check 'credential check: only ticked ones, in box order', cred.ticked([server: true, github: 'true', vercel: false]) == ['github', 'server']
