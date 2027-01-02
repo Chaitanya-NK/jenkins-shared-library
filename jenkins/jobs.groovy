@@ -1,6 +1,7 @@
 // Two jobs for each project in projects.txt, in a folder of its own. Both run the
 // Jenkinsfile at the root of the project's repository, which loads this library. And at the
-// top: Smoke tests and Security sweep, with a box for each project, and Housekeeping.
+// top: Smoke tests and Security sweep, with a box for each project, Housekeeping, and
+// Credential check, with a box for each credential.
 def projects = new File(System.getenv('PROJECTS_FILE') ?: '/usr/share/jenkins/config/projects.txt').readLines()
   .collect { it.trim() }
   .findAll { it && !it.startsWith('#') }
@@ -123,6 +124,29 @@ pipelineJob('housekeeping') {
     cps {
       script("""@Library('pipelines') _
 housekeepingPipeline()
+""")
+      sandbox(true)
+    }
+  }
+}
+
+// Checks that the credentials still work, and warns about those that expire soon. The boxes
+// match vars/credentialPipeline.groovy; the server box needs the projects, for their servers.
+pipelineJob('credential-check') {
+  displayName('Credential check')
+  description('Checks that the credentials you tick still work, and when they expire, without showing them. One that expires within 14 days makes the run yellow. Changes nothing.')
+  parameters {
+    booleanParam('github', true, 'GitHub token: accepted, repo and write:packages scopes, expiry')
+    booleanParam('vercel', true, 'Vercel token (Atrium): accepted, expiry')
+    booleanParam('atrium-database', true, "Atrium's production database: connects")
+    booleanParam('server', true, "Server SSH key: logs in to each project's server")
+  }
+  definition {
+    cps {
+      script("""@Library('pipelines') _
+credentialPipeline(projects: [
+${projectList}
+])
 """)
       sandbox(true)
     }

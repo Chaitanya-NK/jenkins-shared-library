@@ -127,7 +127,7 @@ missing_projects() {
       curl --config - --silent --output /dev/null --write-out '%{http_code}' "$url/job/$folder/api/json")"
     [ "$code" = 200 ] || echo "$folder"
   done <jenkins/projects.txt
-  for folder in smoke-tests security-sweep housekeeping; do
+  for folder in smoke-tests security-sweep housekeeping credential-check; do
     code="$(printf 'user = "admin:%s"\n' "$JENKINS_PASSWORD" |
       curl --config - --silent --output /dev/null --write-out '%{http_code}' "$url/job/$folder/api/json")"
     [ "$code" = 200 ] || echo "$folder"

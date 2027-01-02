@@ -141,10 +141,10 @@ other   Someone/other-repo   other.example.com   Other Thing With Spaces
 def jobs = dsl.parse(new File(root, 'jenkins/jobs.groovy').text.replace(
   "System.getenv('PROJECTS_FILE')", "'${projectsFile.path}'"))
 jobs.run()
-check 'jobs for every project, and the smoke tests, security sweep and housekeeping jobs', made == [
+check 'jobs for every project, and the jobs at the top', made == [
   'folder tracklane', 'ci tracklane/ci', 'production tracklane/production',
   'folder other', 'ci other/ci', 'production other/production',
-  'production smoke-tests', 'production security-sweep', 'production housekeeping',
+  'production smoke-tests', 'production security-sweep', 'production housekeeping', 'production credential-check',
 ]
 made.clear()
 projectsFile.text = new File(root, 'jenkins/projects.txt').text
@@ -164,7 +164,7 @@ def smokeDsl = new GroovyShell(loader, new Binding([
   folder: { String name, Closure c -> },
   multibranchPipelineJob: { String name, Closure c -> },
   pipelineJob: { String name, Closure c ->
-    if (!(name in ['smoke-tests', 'security-sweep', 'housekeeping'])) return
+    if (!(name in ['smoke-tests', 'security-sweep', 'housekeeping', 'credential-check'])) return
     def spec = [name: name, params: [], defaults: [], script: null]
     def withDsl = { Map methods, Closure body ->
       body.delegate = new Expando(methods)
@@ -198,6 +198,19 @@ check 'security sweep job: runs securityPipeline with the projects', sweepJob?.s
 def houseJob = smokeJob.find { it.name == 'housekeeping' }
 check 'housekeeping job: one dry run box, not ticked', houseJob?.params == ['DRY_RUN'] && houseJob?.defaults == [false]
 check 'housekeeping job: runs housekeepingPipeline', houseJob?.script?.contains('housekeepingPipeline()')
+
+def credJob = smokeJob.find { it.name == 'credential-check' }
+def cred = load('credentialPipeline', [:])
+check 'credential check job: a box per credential, all ticked, as the pipeline knows them',
+  credJob?.params == cred.boxes().keySet() as List && credJob?.defaults?.every { it }
+check 'credential check job: runs credentialPipeline with the projects', credJob?.script?.contains('credentialPipeline(projects: [') &&
+  credJob?.script?.contains("site: 'other.example.com'")
+
+// credentialPipeline: the ticked boxes, and one line for the description
+check 'credential check: only ticked ones, in box order', cred.ticked([server: true, github: 'true', vercel: false]) == ['github', 'server']
+check 'credential check: a line per check, in box order', cred.summary([server: ['Server key on a: logs in', 'Server key on b: logs in'],
+  github: ['GitHub token (me): works, never expires'], vercel: []]) ==
+  'GitHub token (me): works, never expires · vercel: did not finish · Server key on a: logs in · Server key on b: logs in'
 
 // housekeepingPipeline: only a ticked box, or no box yet, means a dry run
 def house = load('housekeepingPipeline', [:])

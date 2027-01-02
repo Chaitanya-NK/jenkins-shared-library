@@ -25,7 +25,8 @@ Each project gets two jobs:
 And two jobs at the top, where you tick projects and they run side by side, without building or
 deploying anything: **Smoke tests** tests their live sites (see [Smoke tests](#smoke-tests)), and
 **Security sweep** looks for secrets and known vulnerabilities (see [Security sweep](#security-sweep)).
-A third, **Housekeeping**, frees disk on the build agent (see [Housekeeping](#housekeeping)).
+**Housekeeping** frees disk on the build agent (see [Housekeeping](#housekeeping)), and
+**Credential check** checks that Jenkins' credentials still work (see [Credential check](#credential-check)).
 
 Production's stages: **Choose the version → Check and build → Approve → Publish → Deploy →
 Smoke test → Release**. If the new version doesn't start, or fails its smoke test, the version
@@ -79,6 +80,23 @@ It runs only when you start it. Build history needs no cleaning: every job keeps
 
 On WSL, disk freed inside Linux stays taken on Windows until the virtual disk is compacted:
 `wsl --manage <distro> --set-sparse true` once, or `wsl --shutdown` and compact the `.vhdx`.
+
+## Credential check
+
+**Credential check** (at the top of Jenkins) → **Build with Parameters**: a box for each
+credential, all ticked. Side by side, [`resources/credentials.sh`](resources/credentials.sh)
+checks each ticked one, without printing it:
+
+| Box               | Checks                                                                         |
+| ----------------- | ------------------------------------------------------------------------------ |
+| `github`          | GitHub accepts it, it belongs to the credential's username, it has `repo` and `write:packages`, and when it expires |
+| `vercel`          | Vercel accepts it, and when it expires                                         |
+| `atrium-database` | It connects to Atrium's database (`select current_user`; it reads no data)     |
+| `server`          | It logs in to each project's server that has `deploy/server/known_hosts`, checking the server against that file |
+
+A credential that doesn't work fails its stage; one that expires within 14 days makes the run
+yellow, so you hear about it before a deploy fails halfway. The run's description has a line for
+each. It changes nothing. To replace a credential: `make secrets`, then `make up`.
 
 ## Releases
 
